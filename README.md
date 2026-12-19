@@ -20,7 +20,7 @@ There is no cloud account, relay server, or access from outside Bluetooth range.
 
 ## Downloads
 
-Download the matching file from the **Assets** section of the [latest GitHub Release](https://github.com/SpiderMan-22/PocketDesk/releases/latest):
+Download the matching file from the **Assets** section of the [PocketDesk v0.2.0 GitHub Release](https://github.com/SpiderMan-22/PocketDesk/releases/tag/v0.2.0):
 
 | Device | Download | What it is |
 | --- | --- | --- |
