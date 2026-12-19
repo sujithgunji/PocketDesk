@@ -1,0 +1,11 @@
+android/.gradle/
+android/local.properties
+android/**/build/
+windows-agent/bin/
+windows-agent/obj/
+windows-agent/publish-self-contained/
+dist/
+dist-v2/
+release-assets/
+*.user
+*.suo
