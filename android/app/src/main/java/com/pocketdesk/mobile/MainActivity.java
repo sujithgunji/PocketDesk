@@ -39,18 +39,23 @@ import org.json.JSONObject;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 public class MainActivity extends Activity {
     private static final int REQUEST_CONNECT_PERMISSION = 41;
     private static final int REQUEST_ENABLE_BLUETOOTH = 42;
     private static final UUID SERVICE_UUID = UUID.fromString("7c7e0001-5a8c-4d42-9a0c-0f8f7c7e0001");
     private static final int MAX_PACKET_SIZE = 4 * 1024 * 1024;
+    private static final int NETWORK_PORT = 47831;
 
     private final int bg = Color.rgb(16, 23, 19);
     private final int panel = Color.rgb(27, 37, 31);
@@ -61,6 +66,7 @@ public class MainActivity extends Activity {
 
     private BluetoothAdapter bluetoothAdapter;
     private BluetoothSocket socket;
+    private Socket tcpSocket;
     private DataInputStream input;
     private DataOutputStream output;
     private final Object outputLock = new Object();
@@ -73,7 +79,15 @@ public class MainActivity extends Activity {
     private EditText overlayInput;
     private Button overlayModeButton;
     private Button overlayScrollButton;
+    private Button overlayTouchModeButton;
+    private Button overlaySubmitButton;
     private Button scrollModeButton;
+    private Button touchModeButton;
+    private Button inputModeButton;
+    private EditText normalInput;
+    private LinearLayout contextControls;
+    private TextView mouseHint;
+    private TextView fullScreenStatus;
     private View pointerView;
     private Bitmap lastFrame;
     private String laptopName = "your laptop";
@@ -85,7 +99,18 @@ public class MainActivity extends Activity {
     private float lastPointerX = 0.5f;
     private float lastPointerY = 0.5f;
     private float lastTouchY;
+    private float lastTouchX;
     private long lastMoveSentAt;
+    private long downAt;
+    private String connectionMode = "Bluetooth";
+    private String activeAppName = "Desktop";
+    private boolean relativeTouchpad = true;
+    private boolean dragStarted = false;
+    private boolean rightClickGesture = false;
+    private float downTouchX;
+    private float downTouchY;
+    private final AtomicReference<JSONObject> pendingMouseMove = new AtomicReference<>();
+    private final AtomicBoolean mouseMoveQueued = new AtomicBoolean(false);
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -113,42 +138,98 @@ public class MainActivity extends Activity {
         page.addView(text("Your laptop,\nin your pocket.", 32, white, true));
         page.addView(space(12));
         page.addView(text("Connect nearby over Bluetooth to view the screen and control your laptop from here.", 16, muted, false));
-        page.addView(space(28));
-
-        LinearLayout card = card();
-        page.addView(card, matchWrap());
-        TextView title = text("NEARBY CONNECTION", 12, muted, true);
-        title.setLetterSpacing(0.08f);
-        card.addView(title);
-        card.addView(space(14));
-        LinearLayout statusRow = new LinearLayout(this);
-        statusRow.setGravity(Gravity.CENTER_VERTICAL);
-        TextView dot = text("●", 16, green, true);
-        statusRow.addView(dot);
-        TextView state = text("  " + status, 15, white, true);
-        statusRow.addView(state);
-        card.addView(statusRow);
-        card.addView(space(8));
-        TextView detail = text("Pair your phone and laptop in Bluetooth settings first. Then start the PocketDesk agent on Windows.", 14, muted, false);
-        card.addView(detail);
-        card.addView(space(18));
-
-        Button connect = button("Choose paired laptop", true);
-        connect.setOnClickListener(v -> chooseLaptop());
-        card.addView(connect, matchWrap());
-        Button settings = button("Open Bluetooth settings", false);
-        settings.setOnClickListener(v -> startActivity(new Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS)));
-        LinearLayout.LayoutParams settingParams = matchWrap();
-        settingParams.topMargin = dp(9);
-        card.addView(settings, settingParams);
-
+        page.addView(space(22));
+        page.addView(text("Choose how to connect", 20, white, true));
+        page.addView(space(7));
+        page.addView(text(status, 14, muted, false));
         page.addView(space(16));
+
+        addConnectionChoice("Bluetooth", "Nearby · paired devices", "Best when you are beside the laptop.", () -> chooseLaptop());
+        addConnectionChoice("Wi-Fi", "Same local network", "Fast screen updates when both devices use the same Wi-Fi.", () -> showNetworkConnectPage("Wi-Fi"));
+        addConnectionChoice("Internet", "Away from home · Tailscale", "Connect securely from anywhere through your private Tailscale network.", () -> showNetworkConnectPage("Internet"));
+
+        page.addView(space(14));
         LinearLayout note = card();
         note.setBackground(round(panelSoft, 18));
         page.addView(note, matchWrap());
-        note.addView(text("LOCAL BY DESIGN", 12, green, true));
+        note.addView(text("START THE WINDOWS AGENT", 12, green, true));
         note.addView(space(7));
-        note.addView(text("This version works only when your phone is near the laptop. It does not send your screen or prompts to a cloud server.", 14, muted, false));
+        note.addView(text("Keep PocketDesk open on the laptop. It listens for Bluetooth and network connections and shows a six-digit access code for network connections.", 14, muted, false));
+    }
+
+    private void addConnectionChoice(String name, String subtitle, String detail, Runnable action) {
+        LinearLayout choice = card();
+        LinearLayout.LayoutParams params = matchWrap();
+        params.bottomMargin = dp(10);
+        page.addView(choice, params);
+        choice.addView(text(name, 18, white, true));
+        choice.addView(space(3));
+        choice.addView(text(subtitle, 13, green, true));
+        choice.addView(space(7));
+        choice.addView(text(detail, 14, muted, false));
+        choice.addView(space(11));
+        Button connect = button(name.equals("Bluetooth") ? "Choose paired laptop" : "Enter connection details", true);
+        choice.addView(connect, matchWrap());
+        connect.setOnClickListener(v -> action.run());
+        if (name.equals("Bluetooth")) {
+            Button settings = button("Open Bluetooth settings", false);
+            LinearLayout.LayoutParams settingParams = matchWrap();
+            settingParams.topMargin = dp(8);
+            choice.addView(settings, settingParams);
+            settings.setOnClickListener(v -> startActivity(new Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS)));
+        }
+    }
+
+    private void showNetworkConnectPage(String mode) {
+        connectionMode = mode;
+        page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.setPadding(dp(22), dp(30), dp(22), dp(24));
+        page.setBackgroundColor(bg);
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.addView(page);
+        setContentView(scroll);
+
+        Button back = button("‹  Connection methods", false);
+        back.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        page.addView(back, matchWrap());
+        back.setOnClickListener(v -> showConnectPage("Ready to connect"));
+        page.addView(space(25));
+        page.addView(text(mode.equals("Internet") ? "Connect from anywhere" : "Connect over Wi-Fi", 28, white, true));
+        page.addView(space(9));
+        page.addView(text(mode.equals("Internet")
+                ? "Install Tailscale on the phone and laptop, sign both into the same tailnet, then enter the laptop’s Tailscale IPv4 address. No router port forwarding is needed."
+                : "Connect the phone and laptop to the same Wi-Fi. Enter the laptop’s local IPv4 address shown in the Windows agent.", 15, muted, false));
+        page.addView(space(22));
+        LinearLayout form = card();
+        page.addView(form, matchWrap());
+        form.addView(text(mode.equals("Internet") ? "LAPTOP TAILSCALE ADDRESS" : "LAPTOP WI-FI ADDRESS", 12, green, true));
+        form.addView(space(8));
+        EditText host = edit(mode.equals("Internet") ? "100.x.x.x" : "192.168.1.20", 1);
+        host.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        form.addView(host, new LinearLayout.LayoutParams(-1, dp(50)));
+        form.addView(space(14));
+        form.addView(text("WINDOWS ACCESS CODE", 12, green, true));
+        form.addView(space(8));
+        EditText pin = edit("6-digit code shown on the laptop", 1);
+        pin.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        pin.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(6)});
+        form.addView(pin, new LinearLayout.LayoutParams(-1, dp(50)));
+        page.addView(space(16));
+        TextView error = text("", 14, Color.rgb(255, 150, 140), false);
+        page.addView(error);
+        Button connect = button("Connect to laptop", true);
+        page.addView(connect, matchWrap());
+        connect.setOnClickListener(v -> {
+            String address = host.getText().toString().trim();
+            String code = pin.getText().toString().trim();
+            if (address.isEmpty() || !code.matches("\\d{6}")) {
+                error.setText("Enter a laptop address and the six-digit access code.");
+                return;
+            }
+            connectToNetwork(address, code, mode);
+        });
     }
 
     private void chooseLaptop() {
@@ -206,6 +287,7 @@ public class MainActivity extends Activity {
     }
 
     private void connectTo(BluetoothDevice device, String name) {
+        connectionMode = "Bluetooth";
         laptopName = name;
         showConnectPage("Connecting to " + name + "…");
         Thread worker = new Thread(() -> {
@@ -227,14 +309,62 @@ public class MainActivity extends Activity {
         worker.start();
     }
 
+    private void connectToNetwork(String address, String code, String mode) {
+        connectionMode = mode;
+        laptopName = address;
+        showConnectPage("Connecting over " + mode + " to " + address + "…");
+        Thread worker = new Thread(() -> {
+            try {
+                Socket newSocket = new Socket();
+                newSocket.connect(new InetSocketAddress(address, NETWORK_PORT), 10000);
+                newSocket.setTcpNoDelay(true);
+                tcpSocket = newSocket;
+                input = new DataInputStream(newSocket.getInputStream());
+                output = new DataOutputStream(newSocket.getOutputStream());
+
+                JSONObject auth = new JSONObject();
+                auth.put("type", "auth");
+                auth.put("code", code);
+                writePacket(auth);
+                JSONObject reply = readPacket();
+                if (!reply.optBoolean("ok", false)) throw new SecurityException("Access code was not accepted");
+                laptopName = reply.optString("name", address);
+                connected = true;
+                runOnUiThread(() -> showRemotePage());
+                send("requestScreen");
+                readLoop();
+            } catch (Exception e) {
+                closeConnection();
+                String message = e instanceof SecurityException
+                        ? "Access code not accepted. Check the code on the laptop."
+                        : "Could not connect. Check the address, agent, and network.";
+                runOnUiThread(() -> showConnectPage(message));
+            }
+        }, "pocketdesk-" + mode.toLowerCase(java.util.Locale.ROOT));
+        worker.start();
+    }
+
+    private JSONObject readPacket() throws Exception {
+        int size = input.readInt();
+        if (size < 1 || size > MAX_PACKET_SIZE) throw new IOException("Invalid message size");
+        byte[] bytes = new byte[size];
+        input.readFully(bytes);
+        return new JSONObject(new String(bytes, StandardCharsets.UTF_8));
+    }
+
+    private void writePacket(JSONObject message) throws Exception {
+        byte[] bytes = message.toString().getBytes(StandardCharsets.UTF_8);
+        synchronized (outputLock) {
+            output.writeInt(bytes.length);
+            output.write(bytes);
+            output.flush();
+        }
+    }
+
     private void readLoop() {
         try {
             while (connected && input != null) {
-                int size = input.readInt();
-                if (size < 1 || size > MAX_PACKET_SIZE) throw new IOException("Invalid message size");
-                byte[] bytes = new byte[size];
-                input.readFully(bytes);
-                JSONObject message = new JSONObject(new String(bytes, StandardCharsets.UTF_8));
+                JSONObject message = readPacket();
                 String type = message.optString("type", "");
                 if ("screen".equals(type)) {
                     byte[] imageBytes = android.util.Base64.decode(message.getString("data"), android.util.Base64.DEFAULT);
@@ -249,7 +379,7 @@ public class MainActivity extends Activity {
                     String hostName = message.optString("name", laptopName);
                     runOnUiThread(() -> {
                         laptopName = hostName;
-                        if (connectionStatus != null) connectionStatus.setText("Connected · " + hostName);
+                            if (connectionStatus != null) connectionStatus.setText(connectionMode + " · " + hostName);
                     });
                 } else if ("status".equals(type)) {
                     String value = message.optString("message", "Connected");
@@ -259,6 +389,9 @@ public class MainActivity extends Activity {
                 } else if ("apps".equals(type)) {
                     JSONArray apps = message.optJSONArray("apps");
                     runOnUiThread(() -> showInstalledApps(apps));
+                } else if ("activeApp".equals(type)) {
+                    String name = message.optString("name", "");
+                    runOnUiThread(() -> updateActiveApp(name));
                 }
             }
         } catch (Exception ignored) {
@@ -279,12 +412,12 @@ public class MainActivity extends Activity {
 
     private void showRemotePage() {
         fullScreen = false;
-        scrollMode = false;
         page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
-        page.setPadding(dp(16), dp(21), dp(16), dp(16));
+        page.setPadding(dp(13), dp(18), dp(13), dp(14));
         page.setBackgroundColor(bg);
         ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
         scroll.addView(page);
         setContentView(scroll);
 
@@ -295,21 +428,21 @@ public class MainActivity extends Activity {
         titleGroup.setOrientation(LinearLayout.VERTICAL);
         header.addView(titleGroup, new LinearLayout.LayoutParams(0, -2, 1));
         titleGroup.addView(text("POCKETDESK", 12, green, true));
-        connectionStatus = text("Connected · " + laptopName, 15, white, true);
+        connectionStatus = text(connectionMode + " · " + laptopName, 14, white, true);
         titleGroup.addView(connectionStatus);
-        Button disconnect = button("Disconnect", false);
+        Button disconnect = button("Leave", false);
         disconnect.setOnClickListener(v -> {
             closeConnection();
             showConnectPage("Disconnected");
         });
         header.addView(disconnect);
-        page.addView(space(16));
+        page.addView(space(12));
 
         LinearLayout previewCard = card();
         page.addView(previewCard, matchWrap());
         FrameLayout frame = new FrameLayout(this);
         frame.setBackground(round(Color.rgb(5, 8, 6), 14));
-        previewCard.addView(frame, new LinearLayout.LayoutParams(-1, dp(250)));
+        previewCard.addView(frame, new LinearLayout.LayoutParams(-1, dp(230)));
         screenPreview = new ImageView(this);
         screenPreview.setScaleType(ImageView.ScaleType.FIT_CENTER);
         screenPreview.setContentDescription("Laptop screen. Touch and drag to control the mouse.");
@@ -324,72 +457,170 @@ public class MainActivity extends Activity {
         pointerView.setVisibility(View.GONE);
         frame.addView(pointerView, new FrameLayout.LayoutParams(dp(18), dp(18)));
         screenPreview.setOnTouchListener(this::handleScreenTouch);
-        previewCard.addView(space(9));
-        TextView previewHint = text("Live screen · tap or drag to move the mouse", 12, muted, false);
-        previewCard.addView(previewHint);
+        Button expand = button("⛶", false);
+        FrameLayout.LayoutParams expandParams = new FrameLayout.LayoutParams(dp(48), dp(44), Gravity.TOP | Gravity.END);
+        expandParams.setMargins(0, dp(8), dp(8), 0);
+        frame.addView(expand, expandParams);
+        expand.setOnClickListener(v -> enterFullScreen());
 
-        page.addView(space(11));
+        mouseHint = text("Touchpad · move pointer · tap to click · hold and move to drag", 12, muted, false);
+        mouseHint.setPadding(dp(3), dp(9), dp(3), dp(2));
+        page.addView(mouseHint);
+        page.addView(space(7));
         LinearLayout toolbar = new LinearLayout(this);
         toolbar.setOrientation(LinearLayout.HORIZONTAL);
         page.addView(toolbar, matchWrap());
         addToolButton(toolbar, "Apps", this::requestInstalledApps);
-        scrollModeButton = addToolButton(toolbar, "Scroll", this::toggleScrollMode);
+        touchModeButton = addToolButton(toolbar, relativeTouchpad ? "Touchpad" : "Direct", this::toggleTouchMode);
+        scrollModeButton = addToolButton(toolbar, scrollMode ? "Scroll on" : "Scroll", this::toggleScrollMode);
         addToolButton(toolbar, "Right click", () -> sendCoordinates("rightClick", lastPointerX, lastPointerY));
-        addToolButton(toolbar, "Full screen", this::enterFullScreen);
 
-        page.addView(space(12));
-        LinearLayout keys = new LinearLayout(this);
-        keys.setOrientation(LinearLayout.HORIZONTAL);
-        page.addView(keys, matchWrap());
-        addKeyButton(keys, "ESC", "ESCAPE");
-        addKeyButton(keys, "TAB", "TAB");
-        addKeyButton(keys, "↵ ENTER", "ENTER");
-        addKeyButton(keys, "⌫", "BACKSPACE");
+        page.addView(space(8));
+        contextControls = card();
+        contextControls.setPadding(dp(12), dp(10), dp(12), dp(10));
+        page.addView(contextControls, matchWrap());
+        rebuildContextControls();
 
-        page.addView(space(12));
-        LinearLayout typeCard = card();
-        page.addView(typeCard, matchWrap());
-        typeCard.addView(text("TYPE ON LAPTOP", 12, muted, true));
-        typeCard.addView(space(9));
-        LinearLayout typeRow = new LinearLayout(this);
-        typeRow.setGravity(Gravity.CENTER_VERTICAL);
-        typeCard.addView(typeRow, matchWrap());
-        EditText typeInput = edit("Text or code…", 1);
-        typeRow.addView(typeInput, new LinearLayout.LayoutParams(0, dp(48), 1));
-        Button typeSend = button("Type", true);
-        LinearLayout.LayoutParams sendParams = new LinearLayout.LayoutParams(-2, dp(48));
-        sendParams.leftMargin = dp(8);
-        typeRow.addView(typeSend, sendParams);
-        typeSend.setOnClickListener(v -> {
-            String value = typeInput.getText().toString();
-            if (!value.isEmpty()) {
-                send("type", "text", value);
-                typeInput.setText("");
-                hideKeyboard(typeInput);
-            }
-        });
+        page.addView(space(8));
+        LinearLayout composer = card();
+        composer.setPadding(dp(10), dp(10), dp(10), dp(10));
+        page.addView(composer, matchWrap());
+        LinearLayout inputRow = new LinearLayout(this);
+        inputRow.setGravity(Gravity.CENTER_VERTICAL);
+        composer.addView(inputRow, matchWrap());
+        inputModeButton = button(promptInputMode ? "Prompt" : "Text", false);
+        inputRow.addView(inputModeButton, new LinearLayout.LayoutParams(dp(82), dp(48)));
+        inputModeButton.setOnClickListener(v -> setPromptMode(!promptInputMode));
+        normalInput = edit(promptInputMode ? "Prompt for the focused app…" : "Type on laptop…", 2);
+        normalInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        normalInput.setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_FLAG_NO_ENTER_ACTION);
+        LinearLayout.LayoutParams normalInputParams = new LinearLayout.LayoutParams(0, dp(68), 1);
+        normalInputParams.leftMargin = dp(7);
+        inputRow.addView(normalInput, normalInputParams);
+        Button sendInput = button("Send", true);
+        LinearLayout.LayoutParams sendInputParams = new LinearLayout.LayoutParams(-2, dp(48));
+        sendInputParams.leftMargin = dp(7);
+        sendInputParams.height = dp(48);
+        inputRow.addView(sendInput, sendInputParams);
+        sendInput.setOnClickListener(v -> submitNormalInput());
+        composer.addView(space(5));
+        composer.addView(text("Prompts ask for approval on the laptop before they are submitted.", 11, muted, false));
+    }
 
-        page.addView(space(12));
-        LinearLayout promptCard = card();
-        page.addView(promptCard, matchWrap());
-        promptCard.addView(text("SEND A PROMPT", 12, green, true));
-        promptCard.addView(space(6));
-        promptCard.addView(text("The laptop will ask you to approve before submitting it to the focused app.", 13, muted, false));
-        promptCard.addView(space(9));
-        EditText promptInput = edit("What should Codex do?", 4);
-        promptCard.addView(promptInput, new LinearLayout.LayoutParams(-1, dp(94)));
-        promptCard.addView(space(9));
-        Button promptSend = button("Send for laptop approval", true);
-        promptCard.addView(promptSend, matchWrap());
-        promptSend.setOnClickListener(v -> {
-            String value = promptInput.getText().toString().trim();
-            if (!value.isEmpty()) {
-                send("prompt", "text", value);
-                promptInput.setText("");
-                hideKeyboard(promptInput);
-                if (connectionStatus != null) connectionStatus.setText("Prompt sent · waiting for laptop approval");
-            }
-        });
+    private void rebuildContextControls() {
+        if (contextControls == null) return;
+        contextControls.removeAllViews();
+        contextControls.addView(text("APP CONTROLS · " + activeAppName.toUpperCase(java.util.Locale.ROOT), 11, green, true));
+        contextControls.addView(space(7));
+        android.widget.HorizontalScrollView scroller = new android.widget.HorizontalScrollView(this);
+        scroller.setHorizontalScrollBarEnabled(false);
+        LinearLayout actions = new LinearLayout(this);
+        actions.setGravity(Gravity.CENTER_VERTICAL);
+        scroller.addView(actions);
+        contextControls.addView(scroller, matchWrap());
+        String name = activeAppName.toLowerCase(java.util.Locale.ROOT);
+        if (isAssistant(name)) {
+            addContextButton(actions, "Write prompt", () -> {
+                setPromptMode(true);
+                if (normalInput != null) {
+                    normalInput.requestFocus();
+                    InputMethodManager manager = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+                    if (manager != null) manager.showSoftInput(normalInput, InputMethodManager.SHOW_IMPLICIT);
+                } else if (fullScreen) openKeyboardOverlay();
+            });
+            addContextButton(actions, "New line", () -> send("key", "key", "SHIFT+ENTER"));
+        } else if (name.contains("browser") || name.contains("chrome") || name.contains("edge") || name.contains("firefox")) {
+            addContextButton(actions, "Back", () -> send("key", "key", "ALT+LEFT"));
+            addContextButton(actions, "Forward", () -> send("key", "key", "ALT+RIGHT"));
+            addContextButton(actions, "Address", () -> send("key", "key", "CTRL+L"));
+            addContextButton(actions, "Refresh", () -> send("key", "key", "CTRL+R"));
+        } else if (name.contains("powershell") || name.contains("terminal") || name.equals("cmd")) {
+            addContextButton(actions, "Stop", () -> send("key", "key", "CTRL+C"));
+            addContextButton(actions, "Clear", () -> send("key", "key", "CTRL+L"));
+            addContextButton(actions, "↑", () -> send("key", "key", "ARROWUP"));
+            addContextButton(actions, "Enter", () -> send("key", "key", "ENTER"));
+        } else if (name.contains("explorer") || name.contains("files")) {
+            addContextButton(actions, "Back", () -> send("key", "key", "ALT+LEFT"));
+            addContextButton(actions, "Up", () -> send("key", "key", "ALT+UP"));
+            addContextButton(actions, "New folder", () -> send("key", "key", "CTRL+SHIFT+N"));
+        } else if (name.equals("chat")) {
+            addContextButton(actions, "Search", () -> send("key", "key", "CTRL+F"));
+            addContextButton(actions, "New line", () -> send("key", "key", "SHIFT+ENTER"));
+            addContextButton(actions, "Send", () -> send("key", "key", "ENTER"));
+        } else if (name.contains("vs code")) {
+            addContextButton(actions, "Save", () -> send("key", "key", "CTRL+S"));
+            addContextButton(actions, "Find", () -> send("key", "key", "CTRL+F"));
+            addContextButton(actions, "Undo", () -> send("key", "key", "CTRL+Z"));
+        } else {
+            addContextButton(actions, "Keyboard", () -> {
+                if (normalInput != null) {
+                    normalInput.requestFocus();
+                    InputMethodManager manager = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+                    if (manager != null) manager.showSoftInput(normalInput, InputMethodManager.SHOW_IMPLICIT);
+                }
+            });
+            addContextButton(actions, "Prompt", () -> setPromptMode(true));
+        }
+    }
+
+    private void addContextButton(LinearLayout row, String label, Runnable action) {
+        Button item = button(label, false);
+        item.setTextSize(12);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, dp(38));
+        params.rightMargin = dp(6);
+        row.addView(item, params);
+        item.setOnClickListener(v -> action.run());
+    }
+
+    private boolean isAssistant(String name) {
+        return name.contains("chatgpt") || name.contains("claude") || name.contains("perplexity")
+                || name.contains("codex") || name.contains("copilot") || name.contains("gemini");
+    }
+
+    private String normalizeAppName(String value) {
+        String name = value.toLowerCase(java.util.Locale.ROOT);
+        if (name.contains("perplexity")) return "Perplexity";
+        if (name.contains("claude")) return "Claude";
+        if (name.contains("chatgpt") || name.contains("openai")) return "ChatGPT";
+        if (name.contains("codex")) return "Codex";
+        if (name.contains("copilot")) return "Copilot";
+        if (name.contains("gemini")) return "Gemini";
+        if (name.contains("powershell") || name.contains("pwsh")) return "PowerShell";
+        if (name.contains("windowsterminal") || name.contains("terminal") || name.contains("cmd.exe") || name.contains("command prompt") || name.startsWith("cmd ")) return "Terminal";
+        if (name.contains("whatsapp") || name.contains("slack") || name.contains("discord") || name.contains("telegram") || name.contains("msteams")) return "Chat";
+        if (name.contains("chrome") || name.contains("msedge") || name.contains("firefox") || name.contains("browser")) return "Browser";
+        if (name.contains("explorer")) return "Files";
+        if (name.contains("code") || name.contains("visual studio")) return "VS Code";
+        return "Desktop";
+    }
+
+    private void updateActiveApp(String reportedName) {
+        if (reportedName == null || reportedName.trim().isEmpty()) return;
+        String normalized = normalizeAppName(reportedName);
+        if (normalized.equals(activeAppName)) return;
+        activeAppName = normalized;
+        if (isAssistant(normalized.toLowerCase(java.util.Locale.ROOT))) setPromptMode(true);
+        rebuildContextControls();
+        if (fullScreenStatus != null) fullScreenStatus.setText(connectionMode + " · " + activeAppName);
+    }
+
+    private void setPromptMode(boolean prompt) {
+        promptInputMode = prompt;
+        if (inputModeButton != null) inputModeButton.setText(prompt ? "Prompt" : "Text");
+        if (normalInput != null) normalInput.setHint(prompt ? "Prompt for the focused app…" : "Type on laptop…");
+        if (overlayModeButton != null) overlayModeButton.setText(prompt ? "Prompt" : "Text");
+        if (overlayInput != null) overlayInput.setHint(prompt ? "Write a prompt for the focused app…" : "Type into the focused app…");
+        if (overlaySubmitButton != null) overlaySubmitButton.setText(prompt ? "Send for laptop approval" : "Send text");
+    }
+
+    private void submitNormalInput() {
+        if (normalInput == null) return;
+        String value = normalInput.getText().toString().trim();
+        if (value.isEmpty()) return;
+        send(promptInputMode ? "prompt" : "type", "text", value);
+        normalInput.setText("");
+        hideKeyboard(normalInput);
+        if (connectionStatus != null && promptInputMode) connectionStatus.setText("Prompt sent · waiting for laptop approval");
     }
 
     private void addKeyButton(LinearLayout row, String label, String key) {
@@ -438,17 +669,38 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) { return; }
         new AlertDialog.Builder(this)
                 .setTitle("Open an app on " + laptopName)
-                .setItems(names, (dialog, which) -> send("openApp", "appId", ids[which]))
+                .setItems(names, (dialog, which) -> {
+                    activeAppName = normalizeAppName(names[which]);
+                    setPromptMode(isAssistant(activeAppName.toLowerCase(java.util.Locale.ROOT)));
+                    rebuildContextControls();
+                    if (fullScreenStatus != null) fullScreenStatus.setText(connectionMode + " · " + activeAppName);
+                    send("openApp", "appId", ids[which]);
+                    if (connectionStatus != null) connectionStatus.setText("Opening " + activeAppName + " · " + connectionMode);
+                })
                 .setNegativeButton("Cancel", null)
                 .show();
-        if (connectionStatus != null) connectionStatus.setText("Connected · " + laptopName);
+        if (connectionStatus != null) connectionStatus.setText(connectionMode + " · " + laptopName);
     }
 
     private void toggleScrollMode() {
         scrollMode = !scrollMode;
-        String label = scrollMode ? "Scroll: on" : "Scroll";
+        String label = scrollMode ? "Scrolling" : "Scroll";
         if (scrollModeButton != null) scrollModeButton.setText(label);
         if (overlayScrollButton != null) overlayScrollButton.setText(label);
+        if (mouseHint != null) mouseHint.setText(scrollMode
+                ? "Scroll mode · swipe vertically over the laptop screen"
+                : relativeTouchpad
+                ? "Touchpad · move pointer · tap to click · hold and move to drag"
+                : "Direct touch · tap to click · drag to move and hold");
+    }
+
+    private void toggleTouchMode() {
+        relativeTouchpad = !relativeTouchpad;
+        if (touchModeButton != null) touchModeButton.setText(relativeTouchpad ? "Touchpad" : "Direct");
+        if (overlayTouchModeButton != null) overlayTouchModeButton.setText(relativeTouchpad ? "Touchpad" : "Direct");
+        if (mouseHint != null) mouseHint.setText(relativeTouchpad
+                ? "Touchpad · move pointer · tap to click · hold and move to drag"
+                : "Direct touch · tap to click · drag to move and hold");
     }
 
     private float[] screenCoordinates(float touchX, float touchY, int viewW, int viewH) {
@@ -483,43 +735,93 @@ public class MainActivity extends Activity {
     }
 
     private boolean handleScreenTouch(View view, MotionEvent event) {
-        float[] point = screenCoordinates(event.getX(), event.getY(), view.getWidth(), view.getHeight());
         long now = event.getEventTime();
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
+                downTouchX = event.getX();
+                downTouchY = event.getY();
+                lastTouchX = event.getX();
                 lastTouchY = event.getY();
                 lastMoveSentAt = now;
-                if (point != null) {
-                    sendCoordinates("mouseMove", point[0], point[1]);
-                    if (!scrollMode) {
-                        send("mouseDown");
-                        mouseHeld = true;
-                    }
+                downAt = now;
+                dragStarted = false;
+                rightClickGesture = false;
+                if (!relativeTouchpad) {
+                    float[] directPoint = screenCoordinates(event.getX(), event.getY(), view.getWidth(), view.getHeight());
+                    if (directPoint != null) sendCoordinates("mouseMove", directPoint[0], directPoint[1]);
+                }
+                return true;
+            case MotionEvent.ACTION_POINTER_DOWN:
+                if (event.getPointerCount() >= 2 && !scrollMode) {
+                    rightClickGesture = true;
+                    sendCoordinates("rightClick", lastPointerX, lastPointerY);
                 }
                 return true;
             case MotionEvent.ACTION_MOVE:
-                if (point != null && now - lastMoveSentAt >= 28) {
-                    sendCoordinates("mouseMove", point[0], point[1]);
-                    lastMoveSentAt = now;
-                }
                 if (scrollMode) {
                     int delta = Math.round((lastTouchY - event.getY()) * 2.5f);
                     if (Math.abs(delta) >= 8) send("scroll", "delta", delta);
                     lastTouchY = event.getY();
+                    return true;
                 }
+                if (rightClickGesture) return true;
+                float moveX;
+                float moveY;
+                if (relativeTouchpad) {
+                    float dx = event.getX() - downTouchX;
+                    float dy = event.getY() - downTouchY;
+                    float stepX = event.getX() - lastTouchX;
+                    float stepY = event.getY() - lastTouchY;
+                    lastPointerX = Math.max(0, Math.min(1, lastPointerX + stepX * 2.6f / Math.max(1, view.getWidth())));
+                    lastPointerY = Math.max(0, Math.min(1, lastPointerY + stepY * 2.6f / Math.max(1, view.getHeight())));
+                    updatePointerIndicator();
+                    moveX = lastPointerX;
+                    moveY = lastPointerY;
+                    if (!dragStarted && (Math.abs(dx) + Math.abs(dy) > dp(8)) && now - downAt > 350) {
+                        send("mouseDown");
+                        mouseHeld = true;
+                        dragStarted = true;
+                    }
+                } else {
+                    float[] point = screenCoordinates(event.getX(), event.getY(), view.getWidth(), view.getHeight());
+                    if (point == null) return true;
+                    moveX = point[0];
+                    moveY = point[1];
+                    float distance = (float) Math.hypot(event.getX() - downTouchX, event.getY() - downTouchY);
+                    if (!dragStarted && distance > dp(9)) {
+                        send("mouseDown");
+                        mouseHeld = true;
+                        dragStarted = true;
+                    }
+                }
+                if (now - lastMoveSentAt >= 18) {
+                    sendCoordinates("mouseMove", moveX, moveY);
+                    lastMoveSentAt = now;
+                }
+                lastTouchX = event.getX();
+                lastTouchY = event.getY();
                 return true;
             case MotionEvent.ACTION_UP:
-                if (point != null) sendCoordinates("mouseMove", point[0], point[1]);
+                if (!scrollMode && !rightClickGesture && !dragStarted) {
+                    if (relativeTouchpad) sendCoordinates("click", lastPointerX, lastPointerY);
+                    else {
+                        float[] point = screenCoordinates(event.getX(), event.getY(), view.getWidth(), view.getHeight());
+                        if (point != null) sendCoordinates("click", point[0], point[1]);
+                    }
+                }
                 if (mouseHeld) {
                     send("mouseUp");
                     mouseHeld = false;
                 }
+                dragStarted = false;
+                rightClickGesture = false;
                 return true;
             case MotionEvent.ACTION_CANCEL:
                 if (mouseHeld) {
                     send("mouseUp");
                     mouseHeld = false;
                 }
+                dragStarted = false;
                 return true;
             default:
                 return true;
@@ -529,7 +831,6 @@ public class MainActivity extends Activity {
     private void enterFullScreen() {
         if (screenPreview == null || fullScreen) return;
         fullScreen = true;
-        promptInputMode = false;
         setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
@@ -555,24 +856,23 @@ public class MainActivity extends Activity {
         }
 
         inputOverlay = card();
+        GradientDrawable overlayBorder = round(panel, 20);
+        overlayBorder.setStroke(dp(1), Color.rgb(77, 101, 81));
+        inputOverlay.setBackground(overlayBorder);
         inputOverlay.setVisibility(View.GONE);
         LinearLayout overlayTop = new LinearLayout(this);
         overlayTop.setGravity(Gravity.CENTER_VERTICAL);
         inputOverlay.addView(overlayTop, matchWrap());
-        overlayModeButton = button("Text", false);
+        overlayModeButton = button(promptInputMode ? "Prompt" : "Text", false);
         overlayTop.addView(overlayModeButton);
-        overlayModeButton.setOnClickListener(v -> {
-            promptInputMode = !promptInputMode;
-            overlayModeButton.setText(promptInputMode ? "Prompt" : "Text");
-            overlayInput.setHint(promptInputMode ? "Write a prompt for the focused app…" : "Type into the focused app…");
-        });
+        overlayModeButton.setOnClickListener(v -> setPromptMode(!promptInputMode));
         Button doneTyping = button("Hide keyboard", false);
         LinearLayout.LayoutParams doneParams = new LinearLayout.LayoutParams(-2, dp(46));
         doneParams.leftMargin = dp(8);
         overlayTop.addView(doneTyping, doneParams);
         doneTyping.setOnClickListener(v -> closeKeyboardOverlay());
 
-        overlayInput = edit("Type into the focused app…", 3);
+        overlayInput = edit(promptInputMode ? "Write a prompt for the focused app…" : "Type into the focused app…", 3);
         overlayInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         overlayInput.setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_FLAG_NO_ENTER_ACTION);
         LinearLayout quickKeys = new LinearLayout(this);
@@ -585,26 +885,90 @@ public class MainActivity extends Activity {
         inputOverlay.addView(space(8));
         inputOverlay.addView(overlayInput, new LinearLayout.LayoutParams(-1, dp(84)));
         inputOverlay.addView(space(8));
-        Button submitInput = button("Send text", true);
-        inputOverlay.addView(submitInput, matchWrap());
-        submitInput.setOnClickListener(v -> submitOverlayInput());
+        overlaySubmitButton = button(promptInputMode ? "Send for laptop approval" : "Send text", true);
+        inputOverlay.addView(overlaySubmitButton, matchWrap());
+        overlaySubmitButton.setOnClickListener(v -> submitOverlayInput());
         FrameLayout.LayoutParams inputParams = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
-        inputParams.setMargins(dp(12), 0, dp(12), dp(66));
+        inputParams.setMargins(dp(12), 0, dp(12), dp(76));
         fullScreenRoot.addView(inputOverlay, inputParams);
 
         LinearLayout toolbar = new LinearLayout(this);
         toolbar.setGravity(Gravity.CENTER_VERTICAL);
-        toolbar.setPadding(dp(5), dp(5), dp(5), dp(5));
-        toolbar.setBackground(round(panel, 18));
-        FrameLayout.LayoutParams toolbarParams = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
-        toolbarParams.setMargins(dp(12), 0, dp(12), dp(10));
-        addToolButton(toolbar, "Apps", this::requestInstalledApps);
-        overlayScrollButton = addToolButton(toolbar, scrollMode ? "Scroll: on" : "Scroll", this::toggleScrollMode);
-        addToolButton(toolbar, "Right", () -> sendCoordinates("rightClick", lastPointerX, lastPointerY));
-        addToolButton(toolbar, "⌨", this::openKeyboardOverlay);
-        addToolButton(toolbar, "Exit", this::exitFullScreen);
+        toolbar.setPadding(dp(4), dp(4), dp(4), dp(4));
+        toolbar.setBackground(round(panel, 17));
+        FrameLayout.LayoutParams toolbarParams = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.START);
+        toolbarParams.setMargins(dp(12), 0, dp(76), dp(12));
+        overlayTouchModeButton = addDockButton(toolbar, relativeTouchpad ? "Touchpad" : "Direct", this::toggleTouchMode);
+        overlayScrollButton = addDockButton(toolbar, scrollMode ? "Scrolling" : "Scroll", this::toggleScrollMode);
+        Button more = addDockButton(toolbar, "More", () -> {});
+        more.setOnClickListener(v -> {
+            android.widget.PopupMenu menu = new android.widget.PopupMenu(this, more);
+            menu.getMenu().add("Open app").setOnMenuItemClickListener(item -> { requestInstalledApps(); return true; });
+            menu.getMenu().add("Right click").setOnMenuItemClickListener(item -> { sendCoordinates("rightClick", lastPointerX, lastPointerY); return true; });
+            String app = activeAppName.toLowerCase(java.util.Locale.ROOT);
+            if (isAssistant(app)) {
+                menu.getMenu().add("Write prompt").setOnMenuItemClickListener(item -> { setPromptMode(true); openKeyboardOverlay(); return true; });
+                menu.getMenu().add("New line").setOnMenuItemClickListener(item -> { send("key", "key", "SHIFT+ENTER"); return true; });
+            } else if (app.contains("browser")) {
+                menu.getMenu().add("Back").setOnMenuItemClickListener(item -> { send("key", "key", "ALT+LEFT"); return true; });
+                menu.getMenu().add("Forward").setOnMenuItemClickListener(item -> { send("key", "key", "ALT+RIGHT"); return true; });
+                menu.getMenu().add("Address bar").setOnMenuItemClickListener(item -> { send("key", "key", "CTRL+L"); return true; });
+                menu.getMenu().add("Refresh").setOnMenuItemClickListener(item -> { send("key", "key", "CTRL+R"); return true; });
+            } else if (app.contains("terminal") || app.contains("powershell")) {
+                menu.getMenu().add("Stop command").setOnMenuItemClickListener(item -> { send("key", "key", "CTRL+C"); return true; });
+                menu.getMenu().add("Clear view").setOnMenuItemClickListener(item -> { send("key", "key", "CTRL+L"); return true; });
+            } else if (app.equals("chat")) {
+                menu.getMenu().add("Search").setOnMenuItemClickListener(item -> { send("key", "key", "CTRL+F"); return true; });
+                menu.getMenu().add("Send message").setOnMenuItemClickListener(item -> { send("key", "key", "ENTER"); return true; });
+            } else if (app.contains("vs code")) {
+                menu.getMenu().add("Save").setOnMenuItemClickListener(item -> { send("key", "key", "CTRL+S"); return true; });
+                menu.getMenu().add("Find").setOnMenuItemClickListener(item -> { send("key", "key", "CTRL+F"); return true; });
+            }
+            menu.getMenu().add("Leave full screen").setOnMenuItemClickListener(item -> { exitFullScreen(); return true; });
+            menu.show();
+        });
         fullScreenRoot.addView(toolbar, toolbarParams);
+
+        LinearLayout statusChip = new LinearLayout(this);
+        statusChip.setGravity(Gravity.CENTER_VERTICAL);
+        statusChip.setPadding(dp(12), dp(7), dp(7), dp(7));
+        statusChip.setBackground(round(panel, 16));
+        TextView fullStatus = text(connectionMode + " · " + activeAppName, 12, white, true);
+        fullScreenStatus = fullStatus;
+        statusChip.addView(fullStatus, new LinearLayout.LayoutParams(0, -2, 1));
+        Button exit = button("×", false);
+        exit.setMinWidth(dp(38));
+        exit.setPadding(0, 0, 0, 0);
+        statusChip.addView(exit, new LinearLayout.LayoutParams(dp(38), dp(38)));
+        exit.setOnClickListener(v -> exitFullScreen());
+        FrameLayout.LayoutParams statusParams = new FrameLayout.LayoutParams(-1, -2, Gravity.TOP);
+        statusParams.setMargins(dp(12), dp(12), dp(12), 0);
+        fullScreenRoot.addView(statusChip, statusParams);
+
+        Button keyboard = button("⌨", false);
+        keyboard.setTextSize(22);
+        keyboard.setMinWidth(dp(56));
+        keyboard.setPadding(0, 0, 0, 0);
+        GradientDrawable keyboardBorder = round(panel, 16);
+        keyboardBorder.setStroke(dp(2), green);
+        keyboard.setBackground(keyboardBorder);
+        keyboard.setContentDescription("Open keyboard");
+        keyboard.setOnClickListener(v -> openKeyboardOverlay());
+        FrameLayout.LayoutParams keyboardParams = new FrameLayout.LayoutParams(dp(58), dp(50), Gravity.BOTTOM | Gravity.END);
+        keyboardParams.setMargins(0, 0, dp(12), dp(12));
+        fullScreenRoot.addView(keyboard, keyboardParams);
         setContentView(fullScreenRoot);
+    }
+
+    private Button addDockButton(LinearLayout row, String label, Runnable action) {
+        Button item = button(label, false);
+        item.setTextSize(12);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, dp(42));
+        params.leftMargin = dp(3);
+        params.rightMargin = dp(3);
+        row.addView(item, params);
+        item.setOnClickListener(v -> action.run());
+        return item;
     }
 
     private void openKeyboardOverlay() {
@@ -621,6 +985,7 @@ public class MainActivity extends Activity {
         if (value.isEmpty()) return;
         send(promptInputMode ? "prompt" : "type", "text", value);
         overlayInput.setText("");
+        if (overlaySubmitButton != null) overlaySubmitButton.setText(promptInputMode ? "Send for laptop approval" : "Send text");
         if (connectionStatus != null && promptInputMode) connectionStatus.setText("Prompt sent · waiting for laptop approval");
         closeKeyboardOverlay();
     }
@@ -644,6 +1009,9 @@ public class MainActivity extends Activity {
         overlayInput = null;
         overlayModeButton = null;
         overlayScrollButton = null;
+        overlayTouchModeButton = null;
+        overlaySubmitButton = null;
+        fullScreenStatus = null;
         screenPreview = null;
         pointerView = null;
         fullScreen = false;
@@ -705,25 +1073,38 @@ public class MainActivity extends Activity {
     }
 
     private void send(JSONObject message) {
+        if ("mouseMove".equals(message.optString("type", ""))) {
+            pendingMouseMove.set(message);
+            if (mouseMoveQueued.compareAndSet(false, true)) {
+                try { sendQueue.execute(this::flushLatestMouseMove); }
+                catch (Exception ignored) { mouseMoveQueued.set(false); }
+            }
+            return;
+        }
         try {
             sendQueue.execute(() -> {
-            try {
-                byte[] bytes = message.toString().getBytes(StandardCharsets.UTF_8);
-                synchronized (outputLock) {
-                    if (output == null) return;
-                    output.writeInt(bytes.length);
-                    output.write(bytes);
-                    output.flush();
-                }
-            } catch (Exception ignored) {}
+                try { writePacket(message); } catch (Exception ignored) {}
             });
         } catch (Exception ignored) {}
+    }
+
+    private void flushLatestMouseMove() {
+        while (true) {
+            JSONObject latest = pendingMouseMove.getAndSet(null);
+            if (latest != null) {
+                try { writePacket(latest); } catch (Exception ignored) {}
+            }
+            mouseMoveQueued.set(false);
+            if (pendingMouseMove.get() == null || !mouseMoveQueued.compareAndSet(false, true)) return;
+        }
     }
 
     private void closeConnection() {
         connected = false;
         try { if (socket != null) socket.close(); } catch (IOException ignored) {}
+        try { if (tcpSocket != null) tcpSocket.close(); } catch (IOException ignored) {}
         socket = null;
+        tcpSocket = null;
         input = null;
         output = null;
     }

@@ -1,6 +1,9 @@
 using System.Diagnostics;
 using System.Text.Json;
 using System.Security.Cryptography;
+using System.Net;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
 using InTheHand.Net.Sockets;
 
 namespace PocketDesk.Host;
@@ -9,13 +12,20 @@ public sealed class MainForm : Form
 {
     private static readonly Guid ServiceUuid = Guid.Parse("7c7e0001-5a8c-4d42-9a0c-0f8f7c7e0001");
     private const int MaxPacketSize = 4 * 1024 * 1024;
+    private const int NetworkPort = 47831;
     private readonly Label _status = new();
     private readonly Label _peer = new();
+    private readonly Label _networkInfo = new();
     private readonly TextBox _prompt = new();
     private readonly Button _start = new();
     private readonly Button _copy = new();
+    private readonly SemaphoreSlim _activeSession = new(1, 1);
     private CancellationTokenSource? _lifetime;
     private BluetoothListener? _listener;
+    private TcpListener? _tcpListener;
+    private string _networkCode = "";
+    private int _failedNetworkAttempts;
+    private DateTime _networkLockoutUntil = DateTime.MinValue;
 
     public MainForm()
     {
@@ -32,13 +42,14 @@ public sealed class MainForm : Form
             Dock = DockStyle.Fill,
             Padding = new Padding(26),
             ColumnCount = 1,
-            RowCount = 7,
+            RowCount = 8,
             BackColor = BackColor,
         };
         page.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
         page.RowStyles.Add(new RowStyle(SizeType.Absolute, 66));
         page.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
         page.RowStyles.Add(new RowStyle(SizeType.Absolute, 50));
+        page.RowStyles.Add(new RowStyle(SizeType.Absolute, 68));
         page.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
         page.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         page.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
@@ -56,7 +67,7 @@ public sealed class MainForm : Form
 
         var headline = new Label
         {
-            Text = "Connect your phone to this laptop",
+            Text = "Control your laptop from your phone",
             Font = new Font("Segoe UI Semibold", 21F),
             Dock = DockStyle.Fill,
             TextAlign = ContentAlignment.MiddleLeft,
@@ -69,7 +80,7 @@ public sealed class MainForm : Form
         _status.TextAlign = ContentAlignment.MiddleLeft;
         page.Controls.Add(_status, 0, 2);
 
-        _start.Text = "Start Bluetooth agent";
+        _start.Text = "Start PocketDesk agent";
         _start.Dock = DockStyle.Left;
         _start.Width = 220;
         _start.FlatStyle = FlatStyle.Flat;
@@ -77,8 +88,18 @@ public sealed class MainForm : Form
         _start.BackColor = Color.FromArgb(167, 243, 107);
         _start.ForeColor = Color.FromArgb(19, 31, 19);
         _start.Font = new Font("Segoe UI Semibold", 10F);
-        _start.Click += async (_, _) => await StartAgentAsync();
+        _start.Click += async (_, _) =>
+        {
+            if (_lifetime is not null) StopAgent();
+            else await StartAgentAsync();
+        };
         page.Controls.Add(_start, 0, 3);
+
+        _networkInfo.Text = "Wi-Fi and Internet connections use port 47831 and a temporary six-digit access code.";
+        _networkInfo.Dock = DockStyle.Fill;
+        _networkInfo.ForeColor = Color.FromArgb(157, 171, 160);
+        _networkInfo.TextAlign = ContentAlignment.MiddleLeft;
+        page.Controls.Add(_networkInfo, 0, 4);
 
         var promptLabel = new Label
         {
@@ -88,7 +109,7 @@ public sealed class MainForm : Form
             Dock = DockStyle.Fill,
             TextAlign = ContentAlignment.BottomLeft,
         };
-        page.Controls.Add(promptLabel, 0, 4);
+        page.Controls.Add(promptLabel, 0, 5);
 
         _prompt.Multiline = true;
         _prompt.ReadOnly = true;
@@ -99,10 +120,10 @@ public sealed class MainForm : Form
         _prompt.Font = new Font("Segoe UI", 10F);
         _prompt.Dock = DockStyle.Fill;
         _prompt.Text = "Prompts from your paired phone will appear here. You will approve each one before it is submitted to the focused app.";
-        page.Controls.Add(_prompt, 0, 5);
+        page.Controls.Add(_prompt, 0, 6);
 
         var footer = new Panel { Dock = DockStyle.Fill };
-        page.Controls.Add(footer, 0, 6);
+        page.Controls.Add(footer, 0, 7);
 
         _copy.Text = "Copy selected prompt";
         _copy.Dock = DockStyle.Left;
@@ -130,16 +151,55 @@ public sealed class MainForm : Form
     {
         if (_lifetime is not null) return;
         _lifetime = new CancellationTokenSource();
-        _start.Enabled = false;
-        _status.Text = "Starting Bluetooth service…";
+        _start.Text = "Stop PocketDesk agent";
+        _status.Text = "Starting connection services…";
         try
         {
-            _listener = new BluetoothListener(ServiceUuid);
-            _listener.ServiceName = "PocketDesk Laptop";
-            _listener.Start();
-            _status.Text = "Listening nearby · keep this app open";
+            var startupWarnings = new List<string>();
+            try
+            {
+                _listener = new BluetoothListener(ServiceUuid);
+                _listener.ServiceName = "PocketDesk Laptop";
+                _listener.Start();
+            }
+            catch (Exception ex)
+            {
+                _listener = null;
+                startupWarnings.Add("Bluetooth unavailable: " + ex.Message);
+            }
+
+            try
+            {
+                _tcpListener = new TcpListener(IPAddress.Any, NetworkPort);
+                _tcpListener.Start();
+            }
+            catch (Exception ex)
+            {
+                _tcpListener = null;
+                startupWarnings.Add("Network listener unavailable: " + ex.Message);
+            }
+
+            if (_listener is null && _tcpListener is null)
+                throw new InvalidOperationException("Bluetooth and network listeners could not be started.");
+
+            _networkCode = _tcpListener is null ? "" : RandomNumberGenerator.GetInt32(0, 1_000_000).ToString("D6");
+            _failedNetworkAttempts = 0;
+            _networkLockoutUntil = DateTime.MinValue;
+            var transportSummary = string.Join(" + ", new[]
+            {
+                _listener is not null ? "Bluetooth" : null,
+                _tcpListener is not null ? "Wi-Fi / Tailscale" : null
+            }.Where(value => value is not null));
+            _networkInfo.Text = _tcpListener is null
+                ? "Wi-Fi / Internet listener unavailable. Bluetooth may still work."
+                : $"Network: port {NetworkPort} · access code {_networkCode}\r\nAddresses: {GetNetworkAddresses()}";
+            _status.Text = $"Listening on {transportSummary} · keep this app open";
+            _peer.Text = startupWarnings.Count == 0 ? "No phone connected" : string.Join(" · ", startupWarnings);
             var token = _lifetime.Token;
-            await Task.Run(() => AcceptLoop(token), token);
+            var listeners = new List<Task>();
+            if (_listener is not null) listeners.Add(Task.Run(() => AcceptBluetoothLoop(token), token));
+            if (_tcpListener is not null) listeners.Add(AcceptNetworkLoop(token));
+            await Task.WhenAll(listeners);
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
@@ -149,42 +209,138 @@ public sealed class MainForm : Form
         }
     }
 
-    private async Task AcceptLoop(CancellationToken token)
+    private string GetNetworkAddresses()
+    {
+        var localAddresses = new List<string>();
+        var tailnetAddresses = new List<string>();
+        try
+        {
+            foreach (var adapter in NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (adapter.OperationalStatus != OperationalStatus.Up) continue;
+                var adapterLooksLikeTailscale = adapter.Name.Contains("tailscale", StringComparison.OrdinalIgnoreCase)
+                    || adapter.Description.Contains("tailscale", StringComparison.OrdinalIgnoreCase);
+                foreach (var address in adapter.GetIPProperties().UnicastAddresses)
+                {
+                    if (address.Address.AddressFamily != AddressFamily.InterNetwork) continue;
+                    if (IPAddress.IsLoopback(address.Address) || address.Address.ToString().StartsWith("169.254.")) continue;
+                    var bytes = address.Address.GetAddressBytes();
+                    var isTailnetAddress = bytes[0] == 100 && bytes[1] >= 64 && bytes[1] <= 127;
+                    if (adapterLooksLikeTailscale || isTailnetAddress) tailnetAddresses.Add(address.Address.ToString());
+                    else localAddresses.Add(address.Address.ToString());
+                }
+            }
+        }
+        catch { }
+        var wifiText = localAddresses.Count == 0 ? "Wi-Fi: unavailable" : "Wi-Fi: " + string.Join(", ", localAddresses.Distinct().Take(3));
+        var internetText = tailnetAddresses.Count == 0 ? "Internet: Tailscale not connected" : "Internet / Tailscale: " + string.Join(", ", tailnetAddresses.Distinct().Take(2));
+        return wifiText + "\r\n" + internetText;
+    }
+
+    private async Task AcceptBluetoothLoop(CancellationToken token)
     {
         try
         {
             while (!token.IsCancellationRequested && _listener is not null)
             {
-                using var client = await Task.Run(() => _listener.AcceptBluetoothClient(), token);
-                var stream = client.GetStream();
-                SetUi(() =>
-                {
-                    _peer.Text = "Phone connected";
-                    _status.Text = "Connected · screen and input are active";
-                });
-                await HandleClientAsync(stream, token);
-                SetUi(() =>
-                {
-                    _peer.Text = "No phone connected";
-                    _status.Text = "Listening nearby · keep this app open";
-                });
+                var activeListener = _listener;
+                if (activeListener is null) break;
+                using var client = await Task.Run(() => activeListener.AcceptBluetoothClient(), token);
+                await HandleClientAsync(client.GetStream(), token, requiresCode: false, frameInterval: TimeSpan.FromMilliseconds(120));
             }
         }
         catch (OperationCanceledException) { }
-        catch (Exception ex)
-        {
-            if (!token.IsCancellationRequested) SetUi(() => _status.Text = "Bluetooth connection ended: " + ex.Message);
-        }
+        catch (Exception ex) { if (!token.IsCancellationRequested) SetUi(() => _status.Text = "Bluetooth listener ended: " + ex.Message); }
     }
 
-    private async Task HandleClientAsync(Stream stream, CancellationToken token)
+    private async Task AcceptNetworkLoop(CancellationToken token)
     {
-        var writeLock = new SemaphoreSlim(1, 1);
-        await SendMessageAsync(stream, writeLock, new { type = "hello", name = Environment.MachineName }, token);
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(token);
-        var sender = SendScreensAsync(stream, writeLock, linked.Token);
         try
         {
+            while (!token.IsCancellationRequested && _tcpListener is not null)
+            {
+                using var client = await _tcpListener.AcceptTcpClientAsync(token);
+                if (client.Client.RemoteEndPoint is not IPEndPoint peer || !IsAllowedNetworkPeer(peer.Address)) continue;
+                client.NoDelay = true;
+                await HandleClientAsync(client.GetStream(), token, requiresCode: true, frameInterval: TimeSpan.FromMilliseconds(75));
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (ObjectDisposedException) { }
+        catch (Exception ex) { if (!token.IsCancellationRequested) SetUi(() => _status.Text = "Network listener ended: " + ex.Message); }
+    }
+
+    private static bool IsAllowedNetworkPeer(IPAddress address)
+    {
+        if (address.IsIPv4MappedToIPv6) address = address.MapToIPv4();
+        var bytes = address.GetAddressBytes();
+        if (address.AddressFamily == AddressFamily.InterNetwork)
+        {
+            return bytes[0] == 10
+                || (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31)
+                || (bytes[0] == 192 && bytes[1] == 168)
+                || (bytes[0] == 100 && bytes[1] >= 64 && bytes[1] <= 127);
+        }
+        return address.AddressFamily == AddressFamily.InterNetworkV6 && bytes.Length == 16 && (bytes[0] & 0xfe) == 0xfc;
+    }
+
+    private async Task HandleClientAsync(Stream stream, CancellationToken token, bool requiresCode, TimeSpan frameInterval)
+    {
+        await _activeSession.WaitAsync(token);
+        var writeLock = new SemaphoreSlim(1, 1);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(token);
+        Task? sender = null;
+        try
+        {
+            SetUi(() =>
+            {
+                _peer.Text = requiresCode ? "Network phone connecting" : "Bluetooth phone connecting";
+                _status.Text = "Checking phone connection…";
+            });
+
+            if (requiresCode)
+            {
+                using var authTimeout = CancellationTokenSource.CreateLinkedTokenSource(linked.Token);
+                authTimeout.CancelAfter(TimeSpan.FromSeconds(8));
+                using var authMessage = await ReadMessageAsync(stream, authTimeout.Token);
+                var supplied = authMessage.RootElement.TryGetProperty("code", out var codeElement) ? codeElement.GetString() ?? "" : "";
+                var validFormat = authMessage.RootElement.TryGetProperty("type", out var authType)
+                        && authType.GetString() == "auth"
+                        && supplied.Length == 6;
+                var lockedOut = DateTime.UtcNow < _networkLockoutUntil;
+                var validCode = validFormat && !lockedOut && CryptographicOperations.FixedTimeEquals(
+                    System.Text.Encoding.ASCII.GetBytes(supplied),
+                    System.Text.Encoding.ASCII.GetBytes(_networkCode));
+                var valid = validFormat && validCode;
+                if (!valid && !lockedOut)
+                {
+                    _failedNetworkAttempts++;
+                    if (_failedNetworkAttempts >= 5)
+                    {
+                        _networkLockoutUntil = DateTime.UtcNow.AddMinutes(1);
+                        _failedNetworkAttempts = 0;
+                    }
+                }
+                else if (valid) _failedNetworkAttempts = 0;
+                await SendMessageAsync(stream, writeLock, new { type = "auth", ok = valid, name = valid ? Environment.MachineName : "" }, linked.Token);
+                if (!valid) return;
+            }
+            else
+            {
+                await SendMessageAsync(stream, writeLock, new { type = "hello", name = Environment.MachineName }, linked.Token);
+            }
+
+            SetUi(() =>
+            {
+                _peer.Text = requiresCode ? "Phone connected over network" : "Phone connected over Bluetooth";
+                _status.Text = "Connected · screen and input are active";
+            });
+            sender = SendScreensAsync(stream, writeLock, linked.Token, frameInterval);
+            _ = sender.ContinueWith(
+                _ => linked.Cancel(),
+                CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted,
+                TaskScheduler.Default);
             while (!linked.IsCancellationRequested)
             {
                 var message = await ReadMessageAsync(stream, linked.Token);
@@ -251,12 +407,22 @@ public sealed class MainForm : Form
         }
         catch (OperationCanceledException) { }
         catch (IOException) { }
+        catch (Exception ex)
+        {
+            SetUi(() => _status.Text = "Connection ended: " + ex.Message);
+        }
         finally
         {
             linked.Cancel();
             RemoteInput.ReleaseMouseButtons();
-            try { await sender; } catch { }
+            if (sender is not null) { try { await sender; } catch { } }
             writeLock.Dispose();
+            _activeSession.Release();
+            SetUi(() =>
+            {
+                _peer.Text = "No phone connected";
+                if (_lifetime is not null) _status.Text = "Listening · choose Bluetooth, Wi-Fi, or Internet on the phone";
+            });
         }
     }
 
@@ -286,12 +452,19 @@ public sealed class MainForm : Form
         return await completion.Task;
     }
 
-    private async Task SendScreensAsync(Stream stream, SemaphoreSlim writeLock, CancellationToken token)
+    private async Task SendScreensAsync(Stream stream, SemaphoreSlim writeLock, CancellationToken token, TimeSpan frameInterval)
     {
+        var lastAppName = "";
         while (!token.IsCancellationRequested)
         {
             await SendScreenAsync(stream, writeLock, token);
-            await Task.Delay(120, token);
+            var appName = RemoteInput.GetForegroundAppName();
+            if (!string.IsNullOrWhiteSpace(appName) && !string.Equals(appName, lastAppName, StringComparison.Ordinal))
+            {
+                lastAppName = appName;
+                await SendMessageAsync(stream, writeLock, new { type = "activeApp", name = appName }, token);
+            }
+            await Task.Delay(frameInterval, token);
         }
     }
 
@@ -407,12 +580,17 @@ public sealed class MainForm : Form
         _lifetime?.Dispose();
         _lifetime = null;
         try { _listener?.Stop(); } catch { }
+        try { _tcpListener?.Stop(); } catch { }
         _listener = null;
+        _tcpListener = null;
         if (!IsDisposed)
         {
+            _start.Text = "Start PocketDesk agent";
             _start.Enabled = true;
             _status.Text = "Agent stopped";
             _peer.Text = "No phone connected";
+            _networkInfo.Text = $"Wi-Fi / Tailscale: port {NetworkPort} · start the agent to show an access code and laptop addresses.";
+            _networkCode = "";
         }
     }
 }

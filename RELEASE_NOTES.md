@@ -1,16 +1,13 @@
-# PocketDesk v0.2.0
+# PocketDesk v0.3.0 · source preview
 
-This prototype release adds a faster Bluetooth screen feed, touch-and-drag mouse control, right-click and scrolling, a Windows Start menu app launcher, and a full-screen keyboard panel with Text and Prompt modes.
+This source version adds Wi-Fi and Internet connection choices alongside Bluetooth. The Windows agent listens on TCP port 47831 and generates a temporary six-digit access code for network sessions. Internet access uses Tailscale so users can connect across networks without router port forwarding.
 
-## Downloads
-
-- `PocketDesk-Android-v0.2.0.apk` — development-signed Android APK.
-- `PocketDesk-Windows-x64-v0.2.0.exe` — standalone Windows x64 agent; no separate .NET installation is needed.
-- `PocketDesk-THIRD-PARTY-NOTICES.zip` — license texts and notices for bundled dependencies and the .NET runtime.
+The Android workspace has a touchpad/direct-touch toggle, scroll and right-click controls, a bordered full-screen keyboard button, a single text/prompt composer, and app-aware shortcuts for browsers, terminals, files, and assistant apps. The Windows agent reports the foreground app so the phone can update its context controls as the active window changes. Mouse movement updates are coalesced to avoid lag from a backlog of old pointer positions.
 
 ## Known limitations
 
-- Nearby-only Bluetooth Classic connection; no cloud or internet relay.
-- Screen is sent as JPEG frames, up to about 8 fps depending on the Bluetooth link, not as a dedicated video codec.
-- Only the primary display is shown. App launching uses Start menu shortcuts.
-- Built successfully, but not yet tested with a physical Android phone.
+- This source preview has not been released as updated APK/EXE artifacts and has not been tested with a physical Android phone.
+- Screen updates are JPEG frames, not a dedicated video stream. Wi-Fi targets a faster update interval than Bluetooth, but speed depends on capture and network performance.
+- Internet mode requires Tailscale installed and signed in on both devices.
+- Local Wi-Fi traffic is not separately encrypted by PocketDesk. Use a trusted local network. Do not forward the network port from a public router.
+- App launcher entries still come from Windows Start menu shortcuts; installed apps without a shortcut may not be listed.

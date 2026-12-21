@@ -1,68 +1,72 @@
 # PocketDesk
 
-**Use a nearby Android phone as a remote screen, mouse, and keyboard for a Windows laptop over Bluetooth.** PocketDesk is for people who want to sit away from the laptop and still view its desktop, open apps such as Codex or Claude, and work in them from the phone.
+**Use an Android phone as a screen, mouse, and keyboard for a Windows laptop.** Choose Bluetooth nearby, Wi-Fi on the same network, or Internet access through a private Tailscale network.
 
-PocketDesk is an early prototype. Version **0.2.0** builds on Android and Windows, but has not yet been checked with a physical phone.
+PocketDesk is an early prototype for opening desktop apps and working in them from a phone. It can launch Start menu apps, follow the active laptop app with a small set of relevant controls, and send text or prompts. A prompt asks for approval on the laptop before it is submitted.
 
-## What you get
+## Choose a connection
 
-- A live desktop view sent as compressed screen frames, targeting up to about 8 frames per second. The actual rate depends on the Bluetooth hardware and connection.
-- Mouse control from the screen view: tap to click, drag to hold and move, plus right-click and scroll mode.
-- A launcher for shortcuts in the laptop's Windows Start menu.
-- A full-screen view with an on-screen keyboard panel, text and prompt modes, and quick keys for Escape, Tab, Enter, and Backspace.
-- A laptop-side approval dialog before a phone prompt is typed into the previously focused app and submitted with Enter.
-
-## How it works
-
-The Android app connects directly to the Windows agent over a paired Bluetooth Classic RFCOMM link. The Windows agent captures the laptop's primary display and sends compressed JPEG frames; the phone sends mouse, keyboard, and app-launch actions back over the same link.
-
-There is no cloud account, relay server, or access from outside Bluetooth range. The Windows agent must be open and the laptop must stay awake. This prototype sends screen frames rather than a dedicated video codec, so the view can still look choppy on a slower Bluetooth link. A future smooth-video version would use Wi-Fi for the screen stream while keeping Bluetooth for pairing and control.
-
-## Downloads
-
-Download the matching file from the **Assets** section of the [PocketDesk v0.2.0 GitHub Release](https://github.com/SpiderMan-22/PocketDesk/releases/tag/v0.2.0):
-
-| Device | Download | What it is |
+| Mode | Works when | What to enter on Android |
 | --- | --- | --- |
-| Android phone | `PocketDesk-Android-v0.2.0.apk` | Sideloadable prototype APK. It is signed with a development key, not distributed through Google Play. |
-| Windows 64-bit laptop (recommended) | `PocketDesk-Windows-x64-v0.2.0.zip` | Contains the standalone agent and its license notices. Extract it, then open the `.exe`. |
-| Windows 64-bit laptop (direct) | `PocketDesk-Windows-x64-v0.2.0.exe` | Standalone agent executable with the .NET runtime included. No separate .NET installation is needed. |
-| Windows notices | `PocketDesk-THIRD-PARTY-NOTICES.zip` | License notices for libraries bundled in the standalone Windows executable. |
+| **Bluetooth** | The phone is near the laptop | Pair both devices in their Bluetooth settings, then choose the laptop in PocketDesk. |
+| **Wi-Fi** | Both devices are on the same local network | Enter the laptop’s Wi-Fi IPv4 address and the six-digit code shown by the Windows agent. |
+| **Internet** | The phone and laptop are on different networks | Install Tailscale on both, sign in to the same tailnet, then enter the laptop’s Tailscale IPv4 address and the six-digit code. |
 
-The Windows app is portable; it does not create a service or install itself into Program Files. The executable is not code-signed, so Windows may show an unknown-publisher notice. Android may ask you to allow your browser or file manager to install the APK; only grant that permission for a file you trust.
+The Internet mode uses Tailscale to provide private connectivity between the devices. It does not require router port forwarding. Tailscale encrypts traffic between tailnet devices and can relay the encrypted connection if a direct peer connection is unavailable. See [Tailscale’s connection guide](https://tailscale.com/docs/how-to/connect-to-devices) and [connection types](https://tailscale.com/docs/reference/connection-types).
+
+## What PocketDesk does
+
+- Shows the laptop’s primary display as compressed screen frames.
+- Offers relative touchpad controls, direct touch, tap-to-click, press-and-drag, two-finger right-click, and scroll mode.
+- Provides a full-screen desktop view with a bordered keyboard button and compact controls.
+- Lists up to 100 Windows Start menu shortcuts so you can launch installed apps from your phone.
+- Changes its quick controls for common app types, including browsers, terminals, files, chat apps, VS Code, and assistant apps such as ChatGPT, Claude, Perplexity, Codex, Copilot, and Gemini. It follows the active laptop window; an app also needs a Start menu shortcut to appear in the launcher.
+- Lets you type text into the active app or send a prompt for laptop-side approval.
+
+Wi-Fi and Internet links use the same Windows agent and control protocol. Wi-Fi uses TCP port **47831** and needs a six-digit access code generated when the agent starts. After five failed code attempts, the agent locks network sign-in for one minute. Bluetooth still uses the paired Bluetooth Classic connection.
+
+The screen is still sent as JPEG frames rather than a video codec. Wi-Fi can update faster than Bluetooth, but actual smoothness depends on the laptop, phone, and network. Bluetooth and network operation have not yet been checked on a range of physical phones.
 
 ## Install and connect
 
-1. Pair the Android phone and laptop in their Bluetooth settings.
-2. On Windows, extract `PocketDesk-Windows-x64-v0.2.0.zip` (or open the standalone `.exe`) and click **Start Bluetooth agent**. Keep it open while using PocketDesk.
-3. On Android, open `PocketDesk-Android-v0.2.0.apk` and complete the install. Grant the app its **Nearby devices** permission when requested.
-4. Open PocketDesk on the phone, choose the paired laptop, and wait for the desktop view.
-5. Tap or drag on the desktop view to control the mouse. Use **Apps** to open an app, **Scroll** to change a swipe into scrolling, **Right click** for the context menu, or **Full screen** to expand the view.
-6. In full screen, tap the keyboard button to open the keyboard panel. Choose **Text** to type into the active laptop app or **Prompt** to send a prompt. The laptop asks for approval before a prompt is submitted.
+### Windows laptop
 
-For prompts, focus the intended app on the laptop before approving. Regular mouse and text actions go to the laptop's active desktop and do not show a separate confirmation dialog.
+1. Start the PocketDesk Windows agent and click **Start PocketDesk agent**.
+2. Keep the agent open. It listens for Bluetooth and network connections and shows a temporary access code plus the laptop’s active IP addresses.
+3. If Windows Firewall asks, allow PocketDesk on the trusted network you plan to use.
 
-## Requirements
+### Android phone
 
-- **Phone:** Android 8.0 (API 26) or newer, with Bluetooth Classic.
-- **Laptop:** Windows 10/11, 64-bit, with Bluetooth Classic.
-- Both devices must be paired and within Bluetooth range.
-- Android 12 and later require the Nearby devices permission for Bluetooth connections.
+1. Install and open PocketDesk.
+2. Choose **Bluetooth**, **Wi-Fi**, or **Internet**.
+3. For Bluetooth, pair the phone and laptop in Android and Windows settings, then choose the laptop.
+4. For Wi-Fi, enter a laptop Wi-Fi address from the Windows agent and its access code.
+5. For Internet, start Tailscale on both devices, sign them into the same tailnet, and enter the laptop’s Tailscale address and access code.
+6. Tap the desktop to place the pointer. Touchpad mode moves the pointer relative to your finger; a short tap clicks, and a press followed by a drag holds the mouse button. Choose **Direct** when you want the pointer to follow the exact point touched on the desktop.
+7. Use the app controls for common actions. Open **More** in full-screen mode for app-specific shortcuts. The keyboard button opens a bordered keyboard panel.
 
-## Limits and safety
+## Security and limits
 
-- PocketDesk is nearby-only. It does not provide remote access over the internet or through a cloud service.
-- Screen speed varies with the Bluetooth link; the 8 fps target is not guaranteed.
-- Only the laptop's primary display is shown.
-- The app launcher lists Windows Start menu shortcuts (up to 100 entries). Apps without a Start menu shortcut will not appear.
-- While the Windows agent is running, a paired phone can view and control the desktop. Close the agent when you are done and pair only devices you trust.
-- Each prompt requires approval on the laptop. Mouse clicks, scrolling, shortcuts, and text entry from the phone act directly on the active desktop.
+- Keep the Windows agent open only while you want PocketDesk to control the laptop. A connected phone can view the screen and send mouse, keyboard, and app-launch actions.
+- Network connections require the temporary six-digit code. Bluetooth connections rely on the operating system’s Bluetooth pairing.
+- The Windows agent only accepts network peers from private local subnets and Tailscale address ranges, then checks the code.
+- Tailscale provides the encrypted Internet path. On a local Wi-Fi network, PocketDesk does not add a separate TLS layer; use a trusted network.
+- Internet mode is for a private Tailscale tailnet. Do not expose port 47831 through public router port forwarding.
+- Prompts require approval on the laptop. Mouse actions, keyboard shortcuts, and ordinary text entry act directly on the active desktop.
+- Only the primary display is shown. App launcher discovery uses Windows Start menu shortcuts.
+- The phone and laptop must stay awake and connected for a session.
+
+## Downloads
+
+The currently published [PocketDesk v0.2.0 release](https://github.com/sujithgunji/PocketDesk/releases/tag/v0.2.0) contains the earlier Bluetooth-only prototype. The Wi-Fi, Tailscale, and updated mobile controls in this source tree are the next prototype version; build from source below to use them until an updated release is published.
+
+The v0.2.0 release has an Android APK and portable Windows agent. The APK is development-signed and must be sideloaded. The Windows agent is not code-signed, so Windows may show an unknown-publisher notice.
 
 ## Build from source
 
 ### Android
 
-Open `android/` in Android Studio, or run this command from the `android/` folder:
+Open `android/` in Android Studio, or run this from the `android/` folder:
 
 ```powershell
 .\gradlew.bat assembleDebug
@@ -72,7 +76,7 @@ The APK is created at `android/app/build/outputs/apk/debug/app-debug.apk`.
 
 ### Windows agent
 
-Install the .NET 10 SDK, then run from the project folder:
+Install the .NET 10 SDK and run from the project folder:
 
 ```powershell
 dotnet publish .\windows-agent\PocketDesk.Host.csproj `
@@ -94,6 +98,6 @@ third-party-licenses/ Third-party license texts and notices
 release-assets/       Locally built APK and standalone Windows executable
 ```
 
-The Windows agent uses 32feet.NET for Bluetooth Classic and includes its transitive packages and the .NET runtime in the standalone release. See `THIRD-PARTY-NOTICES.md` and `third-party-licenses/` for their notices.
+The Windows agent uses 32feet.NET for Bluetooth Classic. See `THIRD-PARTY-NOTICES.md` and `third-party-licenses/` for dependency notices.
 
-**Project license:** No reuse license has been chosen for PocketDesk itself yet. The third-party notices apply only to the bundled dependencies.
+**Project license:** No reuse license has been chosen for PocketDesk itself yet. The third-party notices apply only to bundled dependencies.

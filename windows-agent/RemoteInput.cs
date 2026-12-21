@@ -1,4 +1,6 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Text;
 
 namespace PocketDesk.Host;
 
@@ -68,7 +70,9 @@ internal static class RemoteInput
 
     public static void PressKey(string name)
     {
-        var key = name.ToUpperInvariant() switch
+        var parts = name.ToUpperInvariant().Split('+', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var keyName = parts.Length == 0 ? "" : parts[^1];
+        var key = keyName switch
         {
             "ENTER" => Keys.Enter,
             "ESCAPE" => Keys.Escape,
@@ -79,21 +83,37 @@ internal static class RemoteInput
             "ARROWDOWN" => Keys.Down,
             "ARROWLEFT" => Keys.Left,
             "ARROWRIGHT" => Keys.Right,
-            "CTRL+A" => Keys.A,
-            "CTRL+C" => Keys.C,
-            "CTRL+V" => Keys.V,
-            "CTRL+Z" => Keys.Z,
+            "UP" => Keys.Up,
+            "DOWN" => Keys.Down,
+            "LEFT" => Keys.Left,
+            "RIGHT" => Keys.Right,
+            _ when Enum.TryParse<Keys>(keyName, true, out var parsed) => parsed,
             _ => Keys.None,
         };
         if (key == Keys.None) return;
-        var control = name.StartsWith("CTRL+", StringComparison.OrdinalIgnoreCase);
-        if (control) KeybdEvent((byte)Keys.ControlKey, 0, 0, UIntPtr.Zero);
+        var modifiers = new List<Keys>();
+        if (parts.Contains("CTRL") || parts.Contains("CONTROL")) modifiers.Add(Keys.ControlKey);
+        if (parts.Contains("ALT")) modifiers.Add(Keys.Menu);
+        if (parts.Contains("SHIFT")) modifiers.Add(Keys.ShiftKey);
+        foreach (var modifier in modifiers) KeybdEvent((byte)modifier, 0, 0, UIntPtr.Zero);
         KeybdEvent((byte)key, 0, 0, UIntPtr.Zero);
         KeybdEvent((byte)key, 0, KeyUp, UIntPtr.Zero);
-        if (control) KeybdEvent((byte)Keys.ControlKey, 0, KeyUp, UIntPtr.Zero);
+        foreach (var modifier in modifiers.AsEnumerable().Reverse()) KeybdEvent((byte)modifier, 0, KeyUp, UIntPtr.Zero);
     }
 
     public static IntPtr GetForegroundWindow() => GetForegroundWindowNative();
+
+    public static string GetForegroundAppName()
+    {
+        var handle = GetForegroundWindowNative();
+        if (handle == IntPtr.Zero) return "";
+        var title = new StringBuilder(512);
+        GetWindowText(handle, title, title.Capacity);
+        GetWindowThreadProcessId(handle, out var processId);
+        var processName = "";
+        try { processName = Process.GetProcessById((int)processId).ProcessName; } catch { }
+        return string.Join(" · ", new[] { processName, title.ToString() }.Where(value => !string.IsNullOrWhiteSpace(value)));
+    }
 
     public static void RestoreForegroundWindow(IntPtr handle)
     {
@@ -163,6 +183,12 @@ internal static class RemoteInput
 
     [DllImport("user32.dll", EntryPoint = "GetForegroundWindow")]
     private static extern IntPtr GetForegroundWindowNative();
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetWindowText(IntPtr handle, StringBuilder text, int maximumCount);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr handle, out uint processId);
 
     [DllImport("user32.dll")]
     private static extern bool SetForegroundWindow(IntPtr handle);
