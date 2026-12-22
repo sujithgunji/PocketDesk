@@ -6,6 +6,11 @@ windows-agent/obj/
 windows-agent/publish-self-contained/
 dist/
 dist-v2/
+dist-v3/android/
+dist-v3/windows/
+dist-v3/notices/
+dist-v3/*.zip
 release-assets/
+.tools/
 *.user
 *.suo

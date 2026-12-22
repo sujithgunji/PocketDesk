@@ -1,0 +1,4 @@
+d2e3560293ea37be00948654aaf03fde15cd89343a08bb007a080069ce5d07d0  PocketDesk-Android-v0.3.0.apk
+9d71233482409546a8da825cb0da450a5a1ad2ece91cbacba5b1be216bd0dc34  PocketDesk-Windows-x64-v0.3.0.exe
+9a058263c6f90a6090f92f48aad77a483417c8a0ab15885cf47226c6dcf11bc9  PocketDesk-Windows-x64-v0.3.0.zip
+6da891a4edc84987240d32b4454d54ec51bc3e3553ceaf8b204c693ee5f164e6  PocketDesk-THIRD-PARTY-NOTICES-v0.3.0.zip

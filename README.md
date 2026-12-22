@@ -58,9 +58,17 @@ The screen is still sent as JPEG frames rather than a video codec. Wi-Fi can upd
 
 ## Downloads
 
-The currently published [PocketDesk v0.2.0 release](https://github.com/sujithgunji/PocketDesk/releases/tag/v0.2.0) contains the earlier Bluetooth-only prototype. The Wi-Fi, Tailscale, and updated mobile controls in this source tree are the next prototype version; build from source below to use them until an updated release is published.
+Download the v0.3.0 files from the [PocketDesk v0.3.0 GitHub Release](https://github.com/sujithgunji/PocketDesk/releases/tag/v0.3.0):
 
-The v0.2.0 release has an Android APK and portable Windows agent. The APK is development-signed and must be sideloaded. The Windows agent is not code-signed, so Windows may show an unknown-publisher notice.
+| Device | Download | What it is |
+| --- | --- | --- |
+| Android phone | `PocketDesk-Android-v0.3.0.apk` | Development-signed APK for sideloading. |
+| Windows 64-bit laptop (recommended) | `PocketDesk-Windows-x64-v0.3.0.zip` | Portable agent and third-party notices. Extract it, then run the `.exe`. |
+| Windows 64-bit laptop (direct) | `PocketDesk-Windows-x64-v0.3.0.exe` | Standalone agent with the .NET runtime included. |
+| Windows notices | `PocketDesk-THIRD-PARTY-NOTICES-v0.3.0.zip` | License notices for bundled dependencies and the .NET runtime. |
+| Integrity check | `SHA256SUMS.txt` | SHA-256 checksums for the release files. |
+
+The Windows executable is not code-signed, so Windows may show an unknown-publisher notice. The older [v0.2.0 release](https://github.com/sujithgunji/PocketDesk/releases/tag/v0.2.0) is Bluetooth-only.
 
 ## Build from source
 
@@ -84,10 +92,10 @@ dotnet publish .\windows-agent\PocketDesk.Host.csproj `
   -p:PublishSingleFile=true `
   -p:IncludeNativeLibrariesForSelfExtract=true `
   -p:EnableCompressionInSingleFile=true `
-  -o .\release-assets\windows
+  -o .\dist-v3\windows
 ```
 
-The standalone executable is written to `release-assets/windows/`.
+The standalone executable is written to `dist-v3/windows/`. The Android APK and packaged notices are also kept under `dist-v3/` when built for a release.
 
 ## Project layout
 
@@ -95,7 +103,7 @@ The standalone executable is written to `release-assets/windows/`.
 android/              Android phone app source
 windows-agent/        Windows desktop agent source
 third-party-licenses/ Third-party license texts and notices
-release-assets/       Locally built APK and standalone Windows executable
+dist-v3/              v0.3.0 download index and local distribution files
 ```
 
 The Windows agent uses 32feet.NET for Bluetooth Classic. See `THIRD-PARTY-NOTICES.md` and `third-party-licenses/` for dependency notices.
