@@ -1,13 +1,13 @@
-# PocketDesk v0.3.0
+# PocketDesk v0.4.0
 
-PocketDesk v0.3.0 adds Wi-Fi and Internet connection choices alongside Bluetooth. The Windows agent listens on TCP port 47831 and generates a temporary six-digit access code for network sessions. Internet access uses Tailscale so users can connect across networks without router port forwarding.
+The v0.4.0 Android update refreshes the mobile interface with a persistent dark purple-and-black theme and a light white-and-gold theme. It adds a PocketDesk launcher icon and clarifies the touch controls.
 
-The Android workspace has a touchpad/direct-touch toggle, scroll and right-click controls, a bordered full-screen keyboard button, a single text/prompt composer, and app-aware shortcuts for browsers, terminals, files, chat apps, VS Code, and assistant apps. The Windows agent reports the foreground app so the phone can update its context controls as the active window changes. Mouse movement updates are coalesced to reduce lag from old pointer positions.
+A normal tap clicks, swipes move the pointer without holding a mouse button, and double-tap then drag holds the left button for dragging. Two-finger taps send a right-click. The app releases an active drag if the touch is canceled or PocketDesk loses focus.
+
+The Windows agent is unchanged from v0.3.0 and remains compatible with the updated Android app. The v0.4.0 GitHub release contains the Android APK and its SHA-256 checksum; the Windows downloads remain in the v0.3.0 release.
 
 ## Known limitations
 
-- The Android APK and Windows agent build successfully, but this version has not been tested with a physical Android phone.
-- Screen updates are JPEG frames, not a dedicated video stream. Wi-Fi uses a faster update interval than Bluetooth, but actual speed depends on capture and network performance.
-- Internet mode requires Tailscale installed and signed in on both devices.
-- Local Wi-Fi traffic is not separately encrypted by PocketDesk. Use a trusted local network. Do not forward the network port from a public router.
-- App launcher entries come from Windows Start menu shortcuts; installed apps without a shortcut may not be listed.
+- The APK is development-signed and must be sideloaded.
+- The Android update has not yet been tested on a range of physical phones.
+- Screen updates remain JPEG frames rather than a dedicated video stream.

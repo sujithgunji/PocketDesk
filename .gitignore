@@ -10,6 +10,7 @@ dist-v3/android/
 dist-v3/windows/
 dist-v3/notices/
 dist-v3/*.zip
+dist-v4/android/
 release-assets/
 .tools/
 *.user
