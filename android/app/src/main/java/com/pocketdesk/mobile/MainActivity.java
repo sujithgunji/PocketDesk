@@ -7,6 +7,7 @@ import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothSocket;
 import android.content.Intent;
+import android.content.res.ColorStateList;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
@@ -14,6 +15,8 @@ import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.RippleDrawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.Gravity;
@@ -85,6 +88,7 @@ public class MainActivity extends Activity {
     private LinearLayout page;
     private TextView connectionStatus;
     private ImageView screenPreview;
+    private View screenPlaceholder;
     private FrameLayout fullScreenRoot;
     private LinearLayout inputOverlay;
     private EditText overlayInput;
@@ -99,6 +103,7 @@ public class MainActivity extends Activity {
     private LinearLayout contextControls;
     private TextView mouseHint;
     private TextView fullScreenStatus;
+    private TextView composerHint;
     private View pointerView;
     private Bitmap lastFrame;
     private String laptopName = "your laptop";
@@ -139,24 +144,24 @@ public class MainActivity extends Activity {
 
     private void applyThemePalette() {
         if (lightTheme) {
-            bg = Color.rgb(248, 246, 240);
+            bg = Color.rgb(247, 245, 239);
             panel = Color.WHITE;
-            panelSoft = Color.rgb(243, 239, 230);
-            accent = Color.rgb(151, 111, 31);
-            primaryText = Color.rgb(39, 34, 27);
-            muted = Color.rgb(111, 102, 88);
-            outline = Color.rgb(226, 218, 202);
-            primaryButtonText = Color.rgb(39, 34, 27);
+            panelSoft = Color.rgb(240, 237, 229);
+            accent = Color.rgb(145, 106, 28);
+            primaryText = Color.rgb(40, 37, 31);
+            muted = Color.rgb(104, 99, 89);
+            outline = Color.rgb(222, 217, 205);
+            primaryButtonText = Color.rgb(35, 31, 24);
             setTheme(R.style.AppThemeLight);
         } else {
-            bg = Color.rgb(15, 11, 22);
-            panel = Color.rgb(26, 20, 37);
-            panelSoft = Color.rgb(37, 28, 52);
-            accent = Color.rgb(183, 145, 255);
-            primaryText = Color.rgb(247, 243, 255);
-            muted = Color.rgb(181, 171, 198);
-            outline = Color.rgb(61, 48, 79);
-            primaryButtonText = Color.rgb(24, 16, 34);
+            bg = Color.rgb(12, 11, 17);
+            panel = Color.rgb(21, 20, 29);
+            panelSoft = Color.rgb(31, 29, 40);
+            accent = Color.rgb(184, 157, 255);
+            primaryText = Color.rgb(246, 244, 250);
+            muted = Color.rgb(165, 161, 174);
+            outline = Color.rgb(48, 45, 59);
+            primaryButtonText = Color.rgb(24, 20, 34);
             setTheme(R.style.AppThemeDark);
         }
         if (getWindow() != null) {
@@ -207,19 +212,24 @@ public class MainActivity extends Activity {
     private void addThemeSelector(LinearLayout target) {
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(12), dp(8), dp(8), dp(8));
-        row.setBackground(surface(panel, 16));
+        row.setPadding(dp(14), dp(9), dp(9), dp(9));
+        row.setBackground(surface(panel, 14));
         target.addView(row, matchWrap());
-        TextView label = text("APPEARANCE", 11, muted, true);
+        TextView label = text("Appearance", 14, primaryText, true);
         row.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
+        LinearLayout segment = new LinearLayout(this);
+        segment.setGravity(Gravity.CENTER);
+        segment.setPadding(dp(3), dp(3), dp(3), dp(3));
+        segment.setBackground(round(panelSoft, 12));
+        row.addView(segment, new LinearLayout.LayoutParams(-2, dp(44)));
         Button dark = button("Dark", !lightTheme);
         Button light = button("Light", lightTheme);
-        LinearLayout.LayoutParams darkParams = new LinearLayout.LayoutParams(dp(76), dp(40));
-        darkParams.leftMargin = dp(5);
-        LinearLayout.LayoutParams lightParams = new LinearLayout.LayoutParams(dp(76), dp(40));
-        lightParams.leftMargin = dp(5);
-        row.addView(dark, darkParams);
-        row.addView(light, lightParams);
+        dark.setTextSize(12);
+        light.setTextSize(12);
+        LinearLayout.LayoutParams segmentParams = new LinearLayout.LayoutParams(dp(68), dp(38));
+        segment.addView(dark, segmentParams);
+        LinearLayout.LayoutParams lightParams = new LinearLayout.LayoutParams(dp(68), dp(38));
+        segment.addView(light, lightParams);
         dark.setOnClickListener(v -> chooseTheme(false));
         light.setOnClickListener(v -> chooseTheme(true));
     }
@@ -242,81 +252,93 @@ public class MainActivity extends Activity {
         networkPinInput = null;
         page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
-        page.setPadding(dp(20), dp(24), dp(20), dp(24));
+        page.setPadding(dp(22), dp(22), dp(22), dp(22));
         page.setBackgroundColor(bg);
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
+        scroll.setClipToPadding(false);
         scroll.addView(page);
         setContentView(scroll);
 
         LinearLayout brandRow = new LinearLayout(this);
         brandRow.setGravity(Gravity.CENTER_VERTICAL);
         page.addView(brandRow, matchWrap());
-        brandRow.addView(brandIcon(44));
+        brandRow.addView(brandIcon(40));
         LinearLayout brandTitle = new LinearLayout(this);
         brandTitle.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams brandTitleParams = new LinearLayout.LayoutParams(0, -2, 1);
-        brandTitleParams.leftMargin = dp(11);
+        brandTitleParams.leftMargin = dp(12);
         brandRow.addView(brandTitle, brandTitleParams);
-        brandTitle.addView(text("PocketDesk", 19, primaryText, true));
-        brandTitle.addView(text("REMOTE WORKSPACE", 10, accent, true));
-        page.addView(space(15));
+        brandTitle.addView(text("PocketDesk", 18, primaryText, true));
+        brandTitle.addView(text("Android remote desktop", 12, muted, false));
+        page.addView(space(18));
         addThemeSelector(page);
-        page.addView(space(21));
-        page.addView(text("Your laptop,\nwithin reach.", 31, primaryText, true));
-        page.addView(space(12));
-        page.addView(text("See the desktop, move the mouse, and get work done from your phone.", 15, muted, false));
-        page.addView(space(21));
-        page.addView(text("Choose a connection", 19, primaryText, true));
-        page.addView(space(7));
-        page.addView(text(status, 13, muted, false));
-        page.addView(space(12));
+        page.addView(space(24));
+        page.addView(text("Connect your laptop", 25, primaryText, true));
+        page.addView(space(5));
+        page.addView(text("Choose how this phone reaches your PC.", 14, muted, false));
+        if (!"Ready to connect".equals(status)) {
+            page.addView(space(14));
+            TextView statusView = text(status, 13, primaryText, false);
+            statusView.setPadding(dp(12), dp(11), dp(12), dp(11));
+            statusView.setBackground(surface(panelSoft, 12));
+            page.addView(statusView, matchWrap());
+        }
+        page.addView(space(23));
+        page.addView(sectionLabel("CONNECTION"));
+        page.addView(space(9));
+        addConnectionChoice("Bluetooth", "Nearby · paired devices", R.drawable.ic_bluetooth, () -> chooseLaptop());
+        addConnectionChoice("Wi-Fi", "Same network · faster screen updates", R.drawable.ic_wifi, () -> showNetworkConnectPage("Wi-Fi"));
+        addConnectionChoice("Internet", "Tailscale · connect from anywhere", R.drawable.ic_public, () -> showNetworkConnectPage("Internet"));
 
-        addConnectionChoice("Bluetooth", "Nearby · paired devices", "Best when you are beside the laptop.", () -> chooseLaptop());
-        addConnectionChoice("Wi-Fi", "Same local network", "Fast screen updates when both devices use the same Wi-Fi.", () -> showNetworkConnectPage("Wi-Fi"));
-        addConnectionChoice("Internet", "Away from home · Tailscale", "Connect securely from anywhere through your private Tailscale network.", () -> showNetworkConnectPage("Internet"));
+        Button settings = button("Bluetooth pairing settings", false);
+        settings.setTextSize(13);
+        settings.setBackground(rippleSurface(bg, 12));
+        LinearLayout.LayoutParams settingsParams = matchWrap();
+        settingsParams.topMargin = dp(5);
+        page.addView(settings, settingsParams);
+        settings.setOnClickListener(v -> startActivity(new Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS)));
 
-        page.addView(space(14));
-        LinearLayout note = card();
-        note.setBackground(surface(panel, 18));
+        page.addView(space(18));
+        LinearLayout note = new LinearLayout(this);
+        note.setGravity(Gravity.CENTER_VERTICAL);
+        note.setPadding(dp(13), dp(12), dp(13), dp(12));
+        note.setBackground(surface(panel, 14));
         page.addView(note, matchWrap());
-        note.addView(text("START THE WINDOWS AGENT", 11, accent, true));
-        note.addView(space(7));
-        note.addView(text("Keep PocketDesk open on the laptop. It listens for Bluetooth and network connections and shows a six-digit access code for network connections.", 14, muted, false));
+        ImageView agentIcon = iconView(R.drawable.ic_monitor, 21, "Windows agent");
+        note.addView(agentIcon, new LinearLayout.LayoutParams(dp(30), dp(30)));
+        TextView help = text("On Windows, open the PocketDesk agent and keep it running. It shows the address and access code for network connections.", 13, muted, false);
+        LinearLayout.LayoutParams helpParams = new LinearLayout.LayoutParams(0, -2, 1);
+        helpParams.leftMargin = dp(10);
+        note.addView(help, helpParams);
     }
 
-    private void addConnectionChoice(String name, String subtitle, String detail, Runnable action) {
-        LinearLayout choice = card();
+    private void addConnectionChoice(String name, String subtitle, int iconResource, Runnable action) {
+        LinearLayout choice = new LinearLayout(this);
+        choice.setOrientation(LinearLayout.HORIZONTAL);
+        choice.setGravity(Gravity.CENTER_VERTICAL);
+        choice.setPadding(dp(13), dp(12), dp(12), dp(12));
+        choice.setMinimumHeight(dp(72));
+        choice.setBackground(rippleSurface(panel, 14));
         LinearLayout.LayoutParams params = matchWrap();
-        params.bottomMargin = dp(10);
+        params.bottomMargin = dp(8);
         page.addView(choice, params);
-        LinearLayout titleRow = new LinearLayout(this);
-        titleRow.setGravity(Gravity.CENTER_VERTICAL);
-        choice.addView(titleRow, matchWrap());
-        TextView icon = text(name.equals("Bluetooth") ? "BT" : name.equals("Wi-Fi") ? "Wi" : "↗", 16, accent, true);
-        icon.setGravity(Gravity.CENTER);
-        icon.setBackground(round(panelSoft, 14));
-        titleRow.addView(icon, new LinearLayout.LayoutParams(dp(46), dp(46)));
+        FrameLayout iconTile = new FrameLayout(this);
+        iconTile.setBackground(round(panelSoft, 12));
+        choice.addView(iconTile, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        ImageView icon = iconView(iconResource, 22, name);
+        iconTile.addView(icon, new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER));
         LinearLayout labels = new LinearLayout(this);
         labels.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams labelsParams = new LinearLayout.LayoutParams(0, -2, 1);
         labelsParams.leftMargin = dp(12);
-        titleRow.addView(labels, labelsParams);
-        labels.addView(text(name, 18, primaryText, true));
-        labels.addView(text(subtitle, 12, accent, true));
-        choice.addView(space(9));
-        choice.addView(text(detail, 14, muted, false));
-        choice.addView(space(12));
-        Button connect = button(name.equals("Bluetooth") ? "Choose paired laptop" : "Connect over " + name, true);
-        choice.addView(connect, matchWrap());
-        connect.setOnClickListener(v -> action.run());
-        if (name.equals("Bluetooth")) {
-            Button settings = button("Open Bluetooth settings", false);
-            LinearLayout.LayoutParams settingParams = matchWrap();
-            settingParams.topMargin = dp(8);
-            choice.addView(settings, settingParams);
-            settings.setOnClickListener(v -> startActivity(new Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS)));
-        }
+        choice.addView(labels, labelsParams);
+        labels.addView(text(name, 16, primaryText, true));
+        labels.addView(text(subtitle, 12, muted, false));
+        ImageView arrow = iconView(R.drawable.ic_arrow_forward, 18, "Open " + name + " connection");
+        choice.addView(arrow, new LinearLayout.LayoutParams(dp(24), dp(24)));
+        choice.setContentDescription(name + ". " + subtitle);
+        choice.setOnClickListener(v -> action.run());
     }
 
     private void showNetworkConnectPage(String mode) {
@@ -329,7 +351,7 @@ public class MainActivity extends Activity {
         connectionMode = mode;
         page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
-        page.setPadding(dp(20), dp(24), dp(20), dp(24));
+        page.setPadding(dp(22), dp(20), dp(22), dp(22));
         page.setBackgroundColor(bg);
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
@@ -339,31 +361,41 @@ public class MainActivity extends Activity {
         LinearLayout topRow = new LinearLayout(this);
         topRow.setGravity(Gravity.CENTER_VERTICAL);
         page.addView(topRow, matchWrap());
-        Button back = button("‹  Back", false);
-        back.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-        topRow.addView(back, new LinearLayout.LayoutParams(0, dp(46), 1));
-        Button appearance = button("Theme", false);
+        Button back = iconButton(R.drawable.ic_arrow_back, "Back", false);
+        topRow.addView(back, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        LinearLayout titleGroup = new LinearLayout(this);
+        titleGroup.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(0, -2, 1);
+        titleParams.leftMargin = dp(10);
+        topRow.addView(titleGroup, titleParams);
+        titleGroup.addView(text(mode, 17, primaryText, true));
+        titleGroup.addView(text(mode.equals("Internet") ? "Private Tailscale connection" : "Local network connection", 12, muted, false));
+        Button appearance = button(lightTheme ? "Light" : "Dark", false);
+        appearance.setTextSize(12);
         topRow.addView(appearance);
         appearance.setOnClickListener(v -> showThemeChooser());
         back.setOnClickListener(v -> showConnectPage("Ready to connect"));
-        page.addView(space(25));
-        page.addView(text(mode.equals("Internet") ? "Connect from anywhere" : "Connect over Wi-Fi", 28, primaryText, true));
-        page.addView(space(9));
+        page.addView(space(26));
+        page.addView(text(mode.equals("Internet") ? "Connect from anywhere" : "Connect over Wi-Fi", 25, primaryText, true));
+        page.addView(space(6));
         page.addView(text(mode.equals("Internet")
-                ? "Install Tailscale on the phone and laptop, sign both into the same tailnet, then enter the laptop’s Tailscale IPv4 address. No router port forwarding is needed."
-                : "Connect the phone and laptop to the same Wi-Fi. Enter the laptop’s local IPv4 address shown in the Windows agent.", 15, muted, false));
-        page.addView(space(22));
+                ? "Join the same Tailscale network on your phone and laptop."
+                : "Use the same Wi-Fi network on your phone and laptop.", 14, muted, false));
+        page.addView(space(20));
         LinearLayout form = card();
         page.addView(form, matchWrap());
-        form.addView(text(mode.equals("Internet") ? "LAPTOP TAILSCALE ADDRESS" : "LAPTOP WI-FI ADDRESS", 12, accent, true));
+        form.setPadding(dp(16), dp(16), dp(16), dp(16));
+        form.addView(text(mode.equals("Internet") ? "Laptop Tailscale address" : "Laptop Wi-Fi address", 13, primaryText, true));
+        form.addView(space(7));
+        form.addView(text(mode.equals("Internet") ? "For example, 100.x.x.x" : "IPv4 address shown in the Windows agent", 12, muted, false));
         form.addView(space(8));
         EditText host = edit(mode.equals("Internet") ? "100.x.x.x" : "192.168.1.20", 1);
         host.setText(networkAddressDraft);
         networkHostInput = host;
         host.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         form.addView(host, new LinearLayout.LayoutParams(-1, dp(50)));
-        form.addView(space(14));
-        form.addView(text("WINDOWS ACCESS CODE", 12, accent, true));
+        form.addView(space(17));
+        form.addView(text("Six-digit access code", 13, primaryText, true));
         form.addView(space(8));
         EditText pin = edit("6-digit code shown on the laptop", 1);
         pin.setText(networkCodeDraft);
@@ -371,7 +403,7 @@ public class MainActivity extends Activity {
         pin.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
         pin.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(6)});
         form.addView(pin, new LinearLayout.LayoutParams(-1, dp(50)));
-        page.addView(space(16));
+        page.addView(space(14));
         TextView error = text("", 14, Color.rgb(255, 150, 140), false);
         page.addView(error);
         Button connect = button("Connect to laptop", true);
@@ -482,7 +514,12 @@ public class MainActivity extends Activity {
                 auth.put("code", code);
                 writePacket(auth);
                 JSONObject reply = readPacket();
-                if (!reply.optBoolean("ok", false)) throw new SecurityException("Access code was not accepted");
+                if (!reply.optBoolean("ok", false)) {
+                    String reason = reply.optString("reason", "accessCode");
+                    throw new SecurityException("approvalDenied".equals(reason)
+                            ? "The laptop did not approve this phone."
+                            : "Access code was not accepted");
+                }
                 laptopName = reply.optString("name", address);
                 connected = true;
                 runOnUiThread(() -> showRemotePage());
@@ -491,7 +528,7 @@ public class MainActivity extends Activity {
             } catch (Exception e) {
                 closeConnection();
                 String message = e instanceof SecurityException
-                        ? "Access code not accepted. Check the code on the laptop."
+                        ? e.getMessage()
                         : "Could not connect. Check the address, agent, and network.";
                 runOnUiThread(() -> showConnectPage(message));
             }
@@ -528,6 +565,7 @@ public class MainActivity extends Activity {
                         lastFrame = bitmap;
                         runOnUiThread(() -> {
                             if (screenPreview != null) screenPreview.setImageBitmap(bitmap);
+                            if (screenPlaceholder != null) screenPlaceholder.setVisibility(View.GONE);
                         });
                     }
                 } else if ("hello".equals(type)) {
@@ -570,32 +608,33 @@ public class MainActivity extends Activity {
         fullScreen = false;
         page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
-        page.setPadding(dp(16), dp(18), dp(16), dp(16));
+        page.setPadding(dp(20), dp(16), dp(20), dp(20));
         page.setBackgroundColor(bg);
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
+        scroll.setClipToPadding(false);
         scroll.addView(page);
         setContentView(scroll);
 
         LinearLayout header = new LinearLayout(this);
         header.setGravity(Gravity.CENTER_VERTICAL);
         page.addView(header, matchWrap());
-        header.addView(brandIcon(40));
+        header.addView(brandIcon(38));
         LinearLayout titleGroup = new LinearLayout(this);
         titleGroup.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(0, -2, 1);
         titleParams.leftMargin = dp(10);
         header.addView(titleGroup, titleParams);
-        titleGroup.addView(text("PocketDesk", 17, primaryText, true));
-        connectionStatus = text(connectionMode + " · " + laptopName, 12, muted, false);
+        titleGroup.addView(text(laptopName, 15, primaryText, true));
+        connectionStatus = text(connectionMode + " · Connected", 12, muted, false);
         titleGroup.addView(connectionStatus);
-        Button theme = button("Theme", false);
-        theme.setTextSize(12);
+        Button theme = button(lightTheme ? "Light" : "Dark", false);
+        theme.setTextSize(11);
         header.addView(theme);
         theme.setOnClickListener(v -> showThemeChooser());
-        Button disconnect = button("Leave", false);
+        Button disconnect = iconButton(R.drawable.ic_close, "Disconnect", false);
         disconnect.setTextSize(12);
-        LinearLayout.LayoutParams disconnectParams = new LinearLayout.LayoutParams(-2, dp(46));
+        LinearLayout.LayoutParams disconnectParams = new LinearLayout.LayoutParams(dp(42), dp(42));
         disconnectParams.leftMargin = dp(6);
         disconnect.setLayoutParams(disconnectParams);
         disconnect.setOnClickListener(v -> {
@@ -603,18 +642,45 @@ public class MainActivity extends Activity {
             showConnectPage("Disconnected");
         });
         header.addView(disconnect);
-        page.addView(space(12));
+        page.addView(space(17));
 
-        LinearLayout previewCard = card();
-        page.addView(previewCard, matchWrap());
+        LinearLayout displayHeading = new LinearLayout(this);
+        displayHeading.setGravity(Gravity.CENTER_VERTICAL);
+        page.addView(displayHeading, matchWrap());
+        displayHeading.addView(text("Desktop", 17, primaryText, true), new LinearLayout.LayoutParams(0, -2, 1));
+        Button expand = iconButton(R.drawable.ic_expand, "Open full-screen desktop", false);
+        displayHeading.addView(expand, new LinearLayout.LayoutParams(dp(42), dp(42)));
+
+        LinearLayout previewCard = new LinearLayout(this);
+        previewCard.setOrientation(LinearLayout.VERTICAL);
+        previewCard.setPadding(dp(7), dp(7), dp(7), dp(7));
+        previewCard.setBackground(surface(panel, 17));
+        LinearLayout.LayoutParams previewParams = matchWrap();
+        previewParams.topMargin = dp(5);
+        page.addView(previewCard, previewParams);
         FrameLayout frame = new FrameLayout(this);
-        frame.setBackground(surface(lightTheme ? Color.rgb(236, 232, 222) : Color.rgb(9, 7, 14), 14));
-        previewCard.addView(frame, new LinearLayout.LayoutParams(-1, dp(230)));
+        frame.setBackground(round(lightTheme ? Color.rgb(239, 237, 230) : Color.rgb(8, 8, 12), 12));
+        previewCard.addView(frame, new LinearLayout.LayoutParams(-1, dp(220)));
         screenPreview = new ImageView(this);
         screenPreview.setScaleType(ImageView.ScaleType.FIT_CENTER);
         screenPreview.setContentDescription("Laptop screen. Swipe to move the pointer, tap to click, and double-tap then drag to hold the left button.");
         if (lastFrame != null) screenPreview.setImageBitmap(lastFrame);
         frame.addView(screenPreview, new FrameLayout.LayoutParams(-1, -1));
+        if (lastFrame == null) {
+            LinearLayout waiting = new LinearLayout(this);
+            waiting.setOrientation(LinearLayout.VERTICAL);
+            waiting.setGravity(Gravity.CENTER);
+            ImageView monitor = iconView(R.drawable.ic_monitor, 28, "Desktop stream");
+            waiting.addView(monitor, new LinearLayout.LayoutParams(dp(32), dp(32)));
+            TextView waitingText = text("Waiting for desktop stream", 13, muted, false);
+            LinearLayout.LayoutParams waitingTextParams = new LinearLayout.LayoutParams(-2, -2);
+            waitingTextParams.topMargin = dp(8);
+            waiting.addView(waitingText, waitingTextParams);
+            frame.addView(waiting, new FrameLayout.LayoutParams(-1, -1));
+            screenPlaceholder = waiting;
+        } else {
+            screenPlaceholder = null;
+        }
         pointerView = new View(this);
         GradientDrawable pointer = new GradientDrawable();
         pointer.setShape(GradientDrawable.OVAL);
@@ -624,61 +690,77 @@ public class MainActivity extends Activity {
         pointerView.setVisibility(View.GONE);
         frame.addView(pointerView, new FrameLayout.LayoutParams(dp(18), dp(18)));
         screenPreview.setOnTouchListener(this::handleScreenTouch);
-        Button expand = button("⛶", false);
-        FrameLayout.LayoutParams expandParams = new FrameLayout.LayoutParams(dp(48), dp(44), Gravity.TOP | Gravity.END);
-        expandParams.setMargins(0, dp(8), dp(8), 0);
-        frame.addView(expand, expandParams);
         expand.setOnClickListener(v -> enterFullScreen());
 
-        mouseHint = text("Touchpad · swipe to move · tap to click · double-tap and drag", 12, muted, false);
-        mouseHint.setPadding(dp(3), dp(9), dp(3), dp(2));
+        mouseHint = text(relativeTouchpad
+                ? "Touchpad · swipe to move · tap to click · double-tap and drag"
+                : "Direct · tap to move and click · double-tap and drag", 12, muted, false);
+        mouseHint.setPadding(dp(2), dp(9), dp(2), dp(1));
         page.addView(mouseHint);
+        page.addView(space(15));
+        page.addView(sectionLabel("POINTER"));
         page.addView(space(7));
-        LinearLayout toolbar = new LinearLayout(this);
-        toolbar.setOrientation(LinearLayout.HORIZONTAL);
-        page.addView(toolbar, matchWrap());
-        addToolButton(toolbar, "Apps", this::requestInstalledApps);
-        touchModeButton = addToolButton(toolbar, relativeTouchpad ? "Touchpad" : "Direct", this::toggleTouchMode);
-        scrollModeButton = addToolButton(toolbar, scrollMode ? "Scroll on" : "Scroll", this::toggleScrollMode);
-        addToolButton(toolbar, "Right click", () -> sendCoordinates("rightClick", lastPointerX, lastPointerY));
+        LinearLayout pointerRow = new LinearLayout(this);
+        page.addView(pointerRow, matchWrap());
+        touchModeButton = addToolButton(pointerRow, relativeTouchpad ? "Touchpad" : "Direct", this::toggleTouchMode);
+        scrollModeButton = addToolButton(pointerRow, scrollMode ? "Scroll on" : "Scroll", this::toggleScrollMode);
+        styleToggleButton(touchModeButton, true);
+        styleToggleButton(scrollModeButton, scrollMode);
+        Button rightClick = addToolButton(pointerRow, "Right click", () -> sendCoordinates("rightClick", lastPointerX, lastPointerY));
+        Button apps = addToolButton(pointerRow, "Apps", this::requestInstalledApps);
+        rightClick.setTextSize(11);
+        apps.setTextSize(11);
 
-        page.addView(space(8));
+        page.addView(space(15));
         contextControls = card();
-        contextControls.setPadding(dp(12), dp(10), dp(12), dp(10));
+        contextControls.setPadding(dp(13), dp(12), dp(13), dp(12));
         page.addView(contextControls, matchWrap());
         rebuildContextControls();
 
-        page.addView(space(8));
-        LinearLayout composer = card();
-        composer.setPadding(dp(10), dp(10), dp(10), dp(10));
-        page.addView(composer, matchWrap());
-        LinearLayout inputRow = new LinearLayout(this);
-        inputRow.setGravity(Gravity.CENTER_VERTICAL);
-        composer.addView(inputRow, matchWrap());
+        page.addView(space(12));
+        LinearLayout composerHeading = new LinearLayout(this);
+        composerHeading.setGravity(Gravity.CENTER_VERTICAL);
+        page.addView(composerHeading, matchWrap());
+        composerHeading.addView(text("Send to laptop", 17, primaryText, true), new LinearLayout.LayoutParams(0, -2, 1));
         inputModeButton = button(promptInputMode ? "Prompt" : "Text", false);
-        inputRow.addView(inputModeButton, new LinearLayout.LayoutParams(dp(82), dp(48)));
+        inputModeButton.setTextSize(12);
+        composerHeading.addView(inputModeButton);
         inputModeButton.setOnClickListener(v -> setPromptMode(!promptInputMode));
-        normalInput = edit(promptInputMode ? "Prompt for the focused app…" : "Type on laptop…", 2);
+        LinearLayout composer = card();
+        composer.setPadding(dp(12), dp(12), dp(12), dp(12));
+        LinearLayout.LayoutParams composerParams = matchWrap();
+        composerParams.topMargin = dp(7);
+        page.addView(composer, composerParams);
+        normalInput = edit(promptInputMode ? "Write a prompt…" : "Type a message…", 2);
         normalInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         normalInput.setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_FLAG_NO_ENTER_ACTION);
-        LinearLayout.LayoutParams normalInputParams = new LinearLayout.LayoutParams(0, dp(68), 1);
-        normalInputParams.leftMargin = dp(7);
-        inputRow.addView(normalInput, normalInputParams);
-        Button sendInput = button("Send", true);
-        LinearLayout.LayoutParams sendInputParams = new LinearLayout.LayoutParams(-2, dp(48));
-        sendInputParams.leftMargin = dp(7);
-        sendInputParams.height = dp(48);
-        inputRow.addView(sendInput, sendInputParams);
+        composer.addView(normalInput, new LinearLayout.LayoutParams(-1, dp(72)));
+        Button sendInput = button(promptInputMode ? "Send for approval" : "Send text", true);
+        LinearLayout.LayoutParams sendInputParams = matchWrap();
+        sendInputParams.topMargin = dp(8);
+        composer.addView(sendInput, sendInputParams);
         sendInput.setOnClickListener(v -> submitNormalInput());
-        composer.addView(space(5));
-        composer.addView(text("Prompts ask for approval on the laptop before they are submitted.", 11, muted, false));
+        TextView composerHint = text(promptInputMode
+                ? "Prompts wait for approval on the laptop."
+                : "Text is sent to the active laptop app.", 11, muted, false);
+        LinearLayout.LayoutParams hintParams = new LinearLayout.LayoutParams(-1, -2);
+        hintParams.topMargin = dp(8);
+        composer.addView(composerHint, hintParams);
+        this.composerHint = composerHint;
     }
 
     private void rebuildContextControls() {
         if (contextControls == null) return;
         contextControls.removeAllViews();
-        contextControls.addView(text("APP CONTROLS · " + activeAppName.toUpperCase(java.util.Locale.ROOT), 11, accent, true));
-        contextControls.addView(space(7));
+        LinearLayout header = new LinearLayout(this);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        contextControls.addView(header, matchWrap());
+        header.addView(text("App shortcuts", 14, primaryText, true), new LinearLayout.LayoutParams(0, -2, 1));
+        TextView activeApp = text(activeAppName, 11, accent, true);
+        activeApp.setPadding(dp(9), dp(5), dp(9), dp(5));
+        activeApp.setBackground(round(panelSoft, 9));
+        header.addView(activeApp);
+        contextControls.addView(space(8));
         android.widget.HorizontalScrollView scroller = new android.widget.HorizontalScrollView(this);
         scroller.setHorizontalScrollBarEnabled(false);
         LinearLayout actions = new LinearLayout(this);
@@ -733,7 +815,9 @@ public class MainActivity extends Activity {
     private void addContextButton(LinearLayout row, String label, Runnable action) {
         Button item = button(label, false);
         item.setTextSize(12);
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, dp(38));
+        item.setMinHeight(dp(36));
+        item.setPadding(dp(11), 0, dp(11), 0);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, dp(40));
         params.rightMargin = dp(6);
         row.addView(item, params);
         item.setOnClickListener(v -> action.run());
@@ -778,6 +862,9 @@ public class MainActivity extends Activity {
         if (overlayModeButton != null) overlayModeButton.setText(prompt ? "Prompt" : "Text");
         if (overlayInput != null) overlayInput.setHint(prompt ? "Write a prompt for the focused app…" : "Type into the focused app…");
         if (overlaySubmitButton != null) overlaySubmitButton.setText(prompt ? "Send for laptop approval" : "Send text");
+        if (composerHint != null) composerHint.setText(prompt
+                ? "Prompts wait for approval on the laptop."
+                : "Text is sent to the active laptop app.");
     }
 
     private void submitNormalInput() {
@@ -808,6 +895,12 @@ public class MainActivity extends Activity {
         tool.setTextSize(12);
         tool.setOnClickListener(v -> action.run());
         return tool;
+    }
+
+    private void styleToggleButton(Button button, boolean selected) {
+        if (button == null) return;
+        button.setTextColor(selected ? primaryButtonText : primaryText);
+        button.setBackground(rippleSurface(selected ? accent : panelSoft, 12));
     }
 
     private void requestInstalledApps() {
@@ -854,6 +947,8 @@ public class MainActivity extends Activity {
         String label = scrollMode ? "Scrolling" : "Scroll";
         if (scrollModeButton != null) scrollModeButton.setText(label);
         if (overlayScrollButton != null) overlayScrollButton.setText(label);
+        styleToggleButton(scrollModeButton, scrollMode);
+        styleToggleButton(overlayScrollButton, scrollMode);
         if (mouseHint != null) mouseHint.setText(scrollMode
                 ? "Scroll mode · swipe vertically over the laptop screen"
                 : relativeTouchpad
@@ -865,6 +960,8 @@ public class MainActivity extends Activity {
         relativeTouchpad = !relativeTouchpad;
         if (touchModeButton != null) touchModeButton.setText(relativeTouchpad ? "Touchpad" : "Direct");
         if (overlayTouchModeButton != null) overlayTouchModeButton.setText(relativeTouchpad ? "Touchpad" : "Direct");
+        styleToggleButton(touchModeButton, true);
+        styleToggleButton(overlayTouchModeButton, true);
         if (mouseHint != null) mouseHint.setText(relativeTouchpad
                 ? "Touchpad · swipe to move · tap to click · double-tap and drag"
                 : "Direct · tap to move and click · double-tap and drag");
@@ -1040,9 +1137,15 @@ public class MainActivity extends Activity {
         if (pointerView != null && pointerView.getParent() instanceof ViewGroup) {
             ((ViewGroup) pointerView.getParent()).removeView(pointerView);
         }
+        if (screenPlaceholder != null && screenPlaceholder.getParent() instanceof ViewGroup) {
+            ((ViewGroup) screenPlaceholder.getParent()).removeView(screenPlaceholder);
+        }
         fullScreenRoot = new FrameLayout(this);
         fullScreenRoot.setBackgroundColor(Color.BLACK);
         fullScreenRoot.addView(screenPreview, new FrameLayout.LayoutParams(-1, -1));
+        if (screenPlaceholder != null) {
+            fullScreenRoot.addView(screenPlaceholder, new FrameLayout.LayoutParams(-1, -1));
+        }
         if (pointerView != null) {
             fullScreenRoot.addView(pointerView, new FrameLayout.LayoutParams(dp(18), dp(18)));
             updatePointerIndicator();
@@ -1198,6 +1301,9 @@ public class MainActivity extends Activity {
         if (fullScreenRoot != null && pointerView != null && pointerView.getParent() == fullScreenRoot) {
             fullScreenRoot.removeView(pointerView);
         }
+        if (fullScreenRoot != null && screenPlaceholder != null && screenPlaceholder.getParent() == fullScreenRoot) {
+            fullScreenRoot.removeView(screenPlaceholder);
+        }
         fullScreenRoot = null;
         inputOverlay = null;
         overlayInput = null;
@@ -1207,6 +1313,7 @@ public class MainActivity extends Activity {
         overlaySubmitButton = null;
         fullScreenStatus = null;
         screenPreview = null;
+        screenPlaceholder = null;
         pointerView = null;
         fullScreen = false;
         restoreNormalWindow();
@@ -1329,11 +1436,42 @@ public class MainActivity extends Activity {
         view.setAllCaps(false);
         view.setTextSize(14);
         view.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        view.setMinHeight(dp(46));
-        view.setPadding(dp(12), 0, dp(12), 0);
+        view.setMinHeight(dp(44));
+        view.setPadding(dp(11), 0, dp(11), 0);
         view.setTextColor(primary ? primaryButtonText : primaryText);
-        view.setBackground(primary ? round(accent, 14) : surface(panelSoft, 14));
+        view.setBackground(rippleSurface(primary ? accent : panelSoft, 12));
+        view.setStateListAnimator(null);
         return view;
+    }
+
+    private Button iconButton(int iconResource, String description, boolean primary) {
+        Button view = button("", primary);
+        view.setContentDescription(description);
+        Drawable drawable = getDrawable(iconResource);
+        if (drawable != null) {
+            drawable = drawable.mutate();
+            drawable.setTint(primary ? primaryButtonText : primaryText);
+            drawable.setBounds(0, 0, dp(20), dp(20));
+            view.setCompoundDrawables(drawable, null, null, null);
+            view.setCompoundDrawablePadding(0);
+        }
+        return view;
+    }
+
+    private ImageView iconView(int iconResource, int sizeDp, String description) {
+        ImageView view = new ImageView(this);
+        view.setImageResource(iconResource);
+        view.setColorFilter(accent);
+        view.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        view.setContentDescription(description);
+        view.setLayoutParams(new LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp)));
+        return view;
+    }
+
+    private TextView sectionLabel(String value) {
+        TextView label = text(value, 11, muted, true);
+        label.setLetterSpacing(0.1f);
+        return label;
     }
 
     private EditText edit(String hint, int lines) {
@@ -1356,6 +1494,11 @@ public class MainActivity extends Activity {
         GradientDrawable drawable = round(color, radius);
         drawable.setStroke(dp(1), outline);
         return drawable;
+    }
+
+    private Drawable rippleSurface(int color, int radius) {
+        int rippleColor = lightTheme ? 0x1F17130C : 0x32FFFFFF;
+        return new RippleDrawable(ColorStateList.valueOf(rippleColor), surface(color, radius), null);
     }
 
     private GradientDrawable round(int color, int radius) {

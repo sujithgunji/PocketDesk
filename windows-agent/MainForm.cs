@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text.Json;
 using System.Security.Cryptography;
@@ -5,6 +6,7 @@ using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using InTheHand.Net.Sockets;
+using Microsoft.Win32;
 
 namespace PocketDesk.Host;
 
@@ -13,53 +15,65 @@ public sealed class MainForm : Form
     private static readonly Guid ServiceUuid = Guid.Parse("7c7e0001-5a8c-4d42-9a0c-0f8f7c7e0001");
     private const int MaxPacketSize = 4 * 1024 * 1024;
     private const int NetworkPort = 47831;
+    private const string StartupValueName = "PocketDesk";
+    private readonly bool _startInBackground;
     private readonly Label _status = new();
     private readonly Label _peer = new();
     private readonly Label _networkInfo = new();
+    private readonly Label _accessCode = new();
     private readonly TextBox _prompt = new();
     private readonly Button _start = new();
     private readonly Button _copy = new();
+    private readonly CheckBox _startWithWindows = new();
+    private readonly NotifyIcon _tray = new();
+    private readonly ToolStripMenuItem _trayStatus = new("Agent starting…");
+    private readonly ToolStripMenuItem _trayToggle = new("Pause agent");
     private readonly SemaphoreSlim _activeSession = new(1, 1);
+    private readonly ConcurrentDictionary<string, byte> _approvedBluetoothPeers = new(StringComparer.OrdinalIgnoreCase);
     private CancellationTokenSource? _lifetime;
     private BluetoothListener? _listener;
     private TcpListener? _tcpListener;
     private string _networkCode = "";
     private int _failedNetworkAttempts;
     private DateTime _networkLockoutUntil = DateTime.MinValue;
+    private bool _allowClose;
+    private bool _updatingStartupToggle;
 
-    public MainForm()
+    public MainForm(bool startInBackground)
     {
-        Text = "PocketDesk · Laptop agent";
-        MinimumSize = new Size(560, 460);
-        Size = new Size(620, 520);
+        _startInBackground = startInBackground;
+        Text = "PocketDesk — Laptop host";
+        MinimumSize = new Size(700, 560);
+        Size = new Size(780, 640);
         StartPosition = FormStartPosition.CenterScreen;
-        BackColor = Color.FromArgb(16, 23, 19);
-        ForeColor = Color.FromArgb(241, 245, 239);
+        BackColor = Color.FromArgb(12, 11, 17);
+        ForeColor = Color.FromArgb(246, 244, 250);
         Font = new Font("Segoe UI", 10F);
+        ShowInTaskbar = true;
 
         var page = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
-            Padding = new Padding(26),
+            Padding = new Padding(24),
             ColumnCount = 1,
             RowCount = 8,
             BackColor = BackColor,
         };
-        page.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
-        page.RowStyles.Add(new RowStyle(SizeType.Absolute, 66));
-        page.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
-        page.RowStyles.Add(new RowStyle(SizeType.Absolute, 50));
-        page.RowStyles.Add(new RowStyle(SizeType.Absolute, 68));
-        page.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
+        page.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
+        page.RowStyles.Add(new RowStyle(SizeType.Absolute, 54));
+        page.RowStyles.Add(new RowStyle(SizeType.Absolute, 82));
+        page.RowStyles.Add(new RowStyle(SizeType.Absolute, 154));
+        page.RowStyles.Add(new RowStyle(SizeType.Absolute, 74));
+        page.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
         page.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         page.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
         Controls.Add(page);
 
         var brand = new Label
         {
-            Text = "POCKETDESK · WINDOWS AGENT",
-            ForeColor = Color.FromArgb(167, 243, 107),
-            Font = new Font("Segoe UI Semibold", 10F),
+            Text = "POCKETDESK     WINDOWS HOST",
+            ForeColor = Color.FromArgb(184, 157, 255),
+            Font = new Font("Segoe UI Semibold", 9.5F),
             Dock = DockStyle.Fill,
             TextAlign = ContentAlignment.MiddleLeft,
         };
@@ -67,56 +81,144 @@ public sealed class MainForm : Form
 
         var headline = new Label
         {
-            Text = "Control your laptop from your phone",
-            Font = new Font("Segoe UI Semibold", 21F),
+            Text = "Laptop remote access",
+            Font = new Font("Segoe UI Semibold", 22F),
             Dock = DockStyle.Fill,
             TextAlign = ContentAlignment.MiddleLeft,
         };
         page.Controls.Add(headline, 0, 1);
 
-        _status.Text = "Agent stopped";
-        _status.ForeColor = Color.FromArgb(197, 208, 198);
+        var statusCard = CreateCard();
+        page.Controls.Add(statusCard, 0, 2);
+        var statusLayout = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 2,
+            RowCount = 2,
+            BackColor = statusCard.BackColor,
+        };
+        statusLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        statusLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 170));
+        statusLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 58));
+        statusLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 42));
+        statusCard.Controls.Add(statusLayout);
+
+        _status.Text = "Starting PocketDesk agent…";
+        _status.ForeColor = Color.FromArgb(246, 244, 250);
+        _status.Font = new Font("Segoe UI Semibold", 11F);
         _status.Dock = DockStyle.Fill;
         _status.TextAlign = ContentAlignment.MiddleLeft;
-        page.Controls.Add(_status, 0, 2);
+        statusLayout.Controls.Add(_status, 0, 0);
+        statusLayout.SetRowSpan(_status, 2);
 
-        _start.Text = "Start PocketDesk agent";
-        _start.Dock = DockStyle.Left;
-        _start.Width = 220;
-        _start.FlatStyle = FlatStyle.Flat;
-        _start.FlatAppearance.BorderSize = 0;
-        _start.BackColor = Color.FromArgb(167, 243, 107);
-        _start.ForeColor = Color.FromArgb(19, 31, 19);
-        _start.Font = new Font("Segoe UI Semibold", 10F);
+        _peer.Text = "No phone connected";
+        _peer.ForeColor = Color.FromArgb(165, 161, 174);
+        _peer.Dock = DockStyle.Fill;
+        _peer.TextAlign = ContentAlignment.MiddleLeft;
+        statusLayout.Controls.Add(_peer, 1, 0);
+
+        _start.Text = "Stop agent";
+        _start.Dock = DockStyle.Fill;
+        StyleButton(_start, primary: true);
         _start.Click += async (_, _) =>
         {
             if (_lifetime is not null) StopAgent();
             else await StartAgentAsync();
         };
-        page.Controls.Add(_start, 0, 3);
+        statusLayout.Controls.Add(_start, 1, 1);
 
-        _networkInfo.Text = "Wi-Fi and Internet connections use port 47831 and a temporary six-digit access code.";
+        var connectionCard = CreateCard();
+        page.Controls.Add(connectionCard, 0, 3);
+        var connectionLayout = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 2,
+            RowCount = 3,
+            BackColor = connectionCard.BackColor,
+        };
+        connectionLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        connectionLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 154));
+        connectionLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
+        connectionLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
+        connectionLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        connectionCard.Controls.Add(connectionLayout);
+        var connectionTitle = new Label
+        {
+            Text = "Connection details",
+            Font = new Font("Segoe UI Semibold", 11F),
+            Dock = DockStyle.Fill,
+            TextAlign = ContentAlignment.MiddleLeft,
+            ForeColor = ForeColor,
+        };
+        connectionLayout.Controls.Add(connectionTitle, 0, 0);
+        _accessCode.Text = "------";
+        _accessCode.ForeColor = Color.FromArgb(184, 157, 255);
+        _accessCode.Font = new Font("Consolas", 19F, FontStyle.Bold);
+        _accessCode.Dock = DockStyle.Fill;
+        _accessCode.TextAlign = ContentAlignment.MiddleLeft;
+        connectionLayout.Controls.Add(_accessCode, 0, 1);
+        var copyCode = new Button { Text = "Copy access code", Dock = DockStyle.Fill };
+        StyleButton(copyCode, primary: false);
+        copyCode.Click += (_, _) =>
+        {
+            if (!string.IsNullOrEmpty(_networkCode)) Clipboard.SetText(_networkCode);
+        };
+        connectionLayout.Controls.Add(copyCode, 1, 1);
+        _networkInfo.Text = "Bluetooth and network listeners are starting.";
         _networkInfo.Dock = DockStyle.Fill;
-        _networkInfo.ForeColor = Color.FromArgb(157, 171, 160);
+        _networkInfo.ForeColor = Color.FromArgb(165, 161, 174);
         _networkInfo.TextAlign = ContentAlignment.MiddleLeft;
-        page.Controls.Add(_networkInfo, 0, 4);
+        _networkInfo.AutoEllipsis = true;
+        connectionLayout.Controls.Add(_networkInfo, 0, 2);
+        connectionLayout.SetColumnSpan(_networkInfo, 2);
+
+        var startupCard = CreateCard();
+        page.Controls.Add(startupCard, 0, 4);
+        var startupLayout = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 1,
+            RowCount = 2,
+            BackColor = startupCard.BackColor,
+        };
+        startupLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 60));
+        startupLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 40));
+        startupCard.Controls.Add(startupLayout);
+        _startWithWindows.Text = "Start PocketDesk with Windows";
+        _startWithWindows.ForeColor = ForeColor;
+        _startWithWindows.Font = new Font("Segoe UI Semibold", 10F);
+        _startWithWindows.Dock = DockStyle.Fill;
+        _startWithWindows.Checked = IsStartupEnabled();
+        _startWithWindows.CheckedChanged += (_, _) =>
+        {
+            if (!_updatingStartupToggle) SetStartupEnabled(_startWithWindows.Checked);
+        };
+        startupLayout.Controls.Add(_startWithWindows, 0, 0);
+        var trayHelp = new Label
+        {
+            Text = "Off by default · Closing or minimizing hides the host in the system tray.",
+            ForeColor = Color.FromArgb(165, 161, 174),
+            Dock = DockStyle.Fill,
+            TextAlign = ContentAlignment.MiddleLeft,
+        };
+        startupLayout.Controls.Add(trayHelp, 0, 1);
 
         var promptLabel = new Label
         {
-            Text = "PHONE PROMPTS · APPROVAL REQUIRED",
-            ForeColor = Color.FromArgb(167, 243, 107),
+            Text = "PHONE PROMPTS   /   APPROVAL REQUIRED",
+            ForeColor = Color.FromArgb(184, 157, 255),
             Font = new Font("Segoe UI Semibold", 9F),
             Dock = DockStyle.Fill,
-            TextAlign = ContentAlignment.BottomLeft,
+            TextAlign = ContentAlignment.MiddleLeft,
         };
         page.Controls.Add(promptLabel, 0, 5);
 
         _prompt.Multiline = true;
         _prompt.ReadOnly = true;
         _prompt.ScrollBars = ScrollBars.Vertical;
-        _prompt.BorderStyle = BorderStyle.None;
-        _prompt.BackColor = Color.FromArgb(27, 37, 31);
-        _prompt.ForeColor = Color.FromArgb(241, 245, 239);
+        _prompt.BorderStyle = BorderStyle.FixedSingle;
+        _prompt.BackColor = Color.FromArgb(21, 20, 29);
+        _prompt.ForeColor = Color.FromArgb(246, 244, 250);
         _prompt.Font = new Font("Segoe UI", 10F);
         _prompt.Dock = DockStyle.Fill;
         _prompt.Text = "Prompts from your paired phone will appear here. You will approve each one before it is submitted to the focused app.";
@@ -128,30 +230,43 @@ public sealed class MainForm : Form
         _copy.Text = "Copy selected prompt";
         _copy.Dock = DockStyle.Left;
         _copy.Width = 190;
-        _copy.FlatStyle = FlatStyle.Flat;
-        _copy.FlatAppearance.BorderColor = Color.FromArgb(71, 87, 74);
-        _copy.BackColor = Color.FromArgb(34, 46, 38);
-        _copy.ForeColor = Color.FromArgb(241, 245, 239);
+        StyleButton(_copy, primary: false);
         _copy.Click += (_, _) =>
         {
             if (!string.IsNullOrWhiteSpace(_prompt.SelectedText)) Clipboard.SetText(_prompt.SelectedText);
         };
         footer.Controls.Add(_copy);
 
-        _peer.Text = "No phone connected";
-        _peer.Dock = DockStyle.Right;
-        _peer.Width = 250;
-        _peer.TextAlign = ContentAlignment.MiddleRight;
-        _peer.ForeColor = Color.FromArgb(157, 171, 160);
-        footer.Controls.Add(_peer);
-        FormClosing += (_, _) => StopAgent();
+        var trayHelpFooter = new Label
+        {
+            Text = "Tray menu: show · pause · quit",
+            Dock = DockStyle.Right,
+            Width = 250,
+            TextAlign = ContentAlignment.MiddleRight,
+            ForeColor = Color.FromArgb(165, 161, 174),
+        };
+        footer.Controls.Add(trayHelpFooter);
+
+        InitializeTray();
+        Shown += (_, _) =>
+        {
+            _ = StartAgentAsync();
+            if (_startInBackground) HideToTray();
+        };
+        Resize += (_, _) =>
+        {
+            if (WindowState == FormWindowState.Minimized) HideToTray();
+        };
+        FormClosing += OnFormClosing;
+        FormClosed += (_, _) => _tray.Dispose();
     }
 
-    private async Task StartAgentAsync()
+    private Task StartAgentAsync()
     {
-        if (_lifetime is not null) return;
+        if (_lifetime is not null) return Task.CompletedTask;
         _lifetime = new CancellationTokenSource();
-        _start.Text = "Stop PocketDesk agent";
+        _approvedBluetoothPeers.Clear();
+        _start.Text = "Pause agent";
         _status.Text = "Starting connection services…";
         try
         {
@@ -192,20 +307,21 @@ public sealed class MainForm : Form
             }.Where(value => value is not null));
             _networkInfo.Text = _tcpListener is null
                 ? "Wi-Fi / Internet listener unavailable. Bluetooth may still work."
-                : $"Network: port {NetworkPort} · access code {_networkCode}\r\nAddresses: {GetNetworkAddresses()}";
-            _status.Text = $"Listening on {transportSummary} · keep this app open";
+                : $"Port {NetworkPort}\r\n{GetNetworkAddresses()}";
+            _accessCode.Text = _tcpListener is null ? "------" : _networkCode;
+            _status.Text = $"Listening on {transportSummary}";
             _peer.Text = startupWarnings.Count == 0 ? "No phone connected" : string.Join(" · ", startupWarnings);
             var token = _lifetime.Token;
-            var listeners = new List<Task>();
-            if (_listener is not null) listeners.Add(Task.Run(() => AcceptBluetoothLoop(token), token));
-            if (_tcpListener is not null) listeners.Add(AcceptNetworkLoop(token));
-            await Task.WhenAll(listeners);
+            if (_listener is not null) _ = Task.Run(() => AcceptBluetoothLoop(token), token);
+            if (_tcpListener is not null) _ = AcceptNetworkLoop(token);
+            UpdateTrayStatus();
+            return Task.CompletedTask;
         }
-        catch (OperationCanceledException) { }
         catch (Exception ex)
         {
             _status.Text = "Could not start: " + ex.Message;
             StopAgent();
+            return Task.CompletedTask;
         }
     }
 
@@ -246,7 +362,21 @@ public sealed class MainForm : Form
                 var activeListener = _listener;
                 if (activeListener is null) break;
                 using var client = await Task.Run(() => activeListener.AcceptBluetoothClient(), token);
-                await HandleClientAsync(client.GetStream(), token, requiresCode: false, frameInterval: TimeSpan.FromMilliseconds(120));
+                var peerKey = client.Client.RemoteEndPoint?.ToString() ?? "Unknown Bluetooth device";
+                var peerName = client.RemoteMachineName;
+                var peerLabel = string.IsNullOrWhiteSpace(peerName) ? peerKey : $"{peerName} · {peerKey}";
+                if (!_approvedBluetoothPeers.ContainsKey(peerKey))
+                {
+                    var approved = await RequestDeviceApprovalAsync("Bluetooth", peerLabel, token);
+                    if (!approved)
+                    {
+                        SetUi(() => _status.Text = "Bluetooth connection declined");
+                        continue;
+                    }
+                    _approvedBluetoothPeers.TryAdd(peerKey, 0);
+                }
+                await HandleClientAsync(client.GetStream(), token, requiresCode: false,
+                    frameInterval: TimeSpan.FromMilliseconds(120), peerAddress: null, peerLabel);
             }
         }
         catch (OperationCanceledException) { }
@@ -262,7 +392,8 @@ public sealed class MainForm : Form
                 using var client = await _tcpListener.AcceptTcpClientAsync(token);
                 if (client.Client.RemoteEndPoint is not IPEndPoint peer || !IsAllowedNetworkPeer(peer.Address)) continue;
                 client.NoDelay = true;
-                await HandleClientAsync(client.GetStream(), token, requiresCode: true, frameInterval: TimeSpan.FromMilliseconds(75));
+                await HandleClientAsync(client.GetStream(), token, requiresCode: true,
+                    frameInterval: TimeSpan.FromMilliseconds(75), peer.Address, peer.Address.ToString());
             }
         }
         catch (OperationCanceledException) { }
@@ -284,7 +415,13 @@ public sealed class MainForm : Form
         return address.AddressFamily == AddressFamily.InterNetworkV6 && bytes.Length == 16 && (bytes[0] & 0xfe) == 0xfc;
     }
 
-    private async Task HandleClientAsync(Stream stream, CancellationToken token, bool requiresCode, TimeSpan frameInterval)
+    private async Task HandleClientAsync(
+        Stream stream,
+        CancellationToken token,
+        bool requiresCode,
+        TimeSpan frameInterval,
+        IPAddress? peerAddress,
+        string peerLabel)
     {
         await _activeSession.WaitAsync(token);
         var writeLock = new SemaphoreSlim(1, 1);
@@ -311,8 +448,8 @@ public sealed class MainForm : Form
                 var validCode = validFormat && !lockedOut && CryptographicOperations.FixedTimeEquals(
                     System.Text.Encoding.ASCII.GetBytes(supplied),
                     System.Text.Encoding.ASCII.GetBytes(_networkCode));
-                var valid = validFormat && validCode;
-                if (!valid && !lockedOut)
+                var codeAccepted = validFormat && validCode;
+                if (!codeAccepted && !lockedOut)
                 {
                     _failedNetworkAttempts++;
                     if (_failedNetworkAttempts >= 5)
@@ -321,8 +458,18 @@ public sealed class MainForm : Form
                         _failedNetworkAttempts = 0;
                     }
                 }
-                else if (valid) _failedNetworkAttempts = 0;
-                await SendMessageAsync(stream, writeLock, new { type = "auth", ok = valid, name = valid ? Environment.MachineName : "" }, linked.Token);
+                else if (codeAccepted) _failedNetworkAttempts = 0;
+                var deviceApproved = codeAccepted && peerAddress is not null
+                    && await RequestDeviceApprovalAsync("Network", peerLabel, linked.Token);
+                var valid = codeAccepted && deviceApproved;
+                var reason = codeAccepted ? "approvalDenied" : "accessCode";
+                await SendMessageAsync(stream, writeLock, new
+                {
+                    type = "auth",
+                    ok = valid,
+                    reason = valid ? "" : reason,
+                    name = valid ? Environment.MachineName : ""
+                }, linked.Token);
                 if (!valid) return;
             }
             else
@@ -424,6 +571,164 @@ public sealed class MainForm : Form
                 if (_lifetime is not null) _status.Text = "Listening · choose Bluetooth, Wi-Fi, or Internet on the phone";
             });
         }
+    }
+
+    private async Task<bool> RequestDeviceApprovalAsync(string transport, string peerLabel, CancellationToken token)
+    {
+        var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var registration = token.Register(() => completion.TrySetResult(false));
+        SetUi(() =>
+        {
+            if (IsDisposed || token.IsCancellationRequested)
+            {
+                completion.TrySetResult(false);
+                return;
+            }
+
+            ShowFromTray();
+            _status.Text = $"Approve new {transport} device";
+            _peer.Text = peerLabel;
+            var choice = MessageBox.Show(
+                this,
+                $"A phone is requesting access over {transport}.\r\n\r\n{peerLabel}\r\n\r\nAllow this device to control the laptop?",
+                "Approve new device",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Warning,
+                MessageBoxDefaultButton.Button2);
+            completion.TrySetResult(choice == DialogResult.Yes);
+            if (choice != DialogResult.Yes) _status.Text = $"New {transport} device declined";
+        });
+        return await completion.Task;
+    }
+
+    private Panel CreateCard() => new()
+    {
+        Dock = DockStyle.Fill,
+        BackColor = Color.FromArgb(21, 20, 29),
+        Padding = new Padding(14),
+        Margin = new Padding(0, 0, 0, 10),
+    };
+
+    private static void StyleButton(Button button, bool primary)
+    {
+        button.FlatStyle = FlatStyle.Flat;
+        button.FlatAppearance.BorderSize = 1;
+        button.FlatAppearance.BorderColor = primary
+            ? Color.FromArgb(184, 157, 255)
+            : Color.FromArgb(71, 66, 82);
+        button.BackColor = primary ? Color.FromArgb(91, 65, 165) : Color.FromArgb(30, 28, 39);
+        button.ForeColor = Color.FromArgb(246, 244, 250);
+        button.Font = new Font("Segoe UI Semibold", 9.5F);
+        button.Cursor = Cursors.Hand;
+        button.UseVisualStyleBackColor = false;
+    }
+
+    private bool IsStartupEnabled()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run");
+            return key?.GetValue(StartupValueName) is string value
+                && value.Contains("--background", StringComparison.OrdinalIgnoreCase);
+        }
+        catch { return false; }
+    }
+
+    private void SetStartupEnabled(bool enabled)
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", writable: true);
+            if (enabled)
+            {
+                var executable = Environment.ProcessPath
+                    ?? Process.GetCurrentProcess().MainModule?.FileName
+                    ?? throw new InvalidOperationException("Could not find the PocketDesk executable path.");
+                key.SetValue(StartupValueName, $"\"{executable}\" --background", RegistryValueKind.String);
+            }
+            else key.DeleteValue(StartupValueName, throwOnMissingValue: false);
+            _startWithWindows.ForeColor = Color.FromArgb(246, 244, 250);
+        }
+        catch (Exception ex)
+        {
+            _updatingStartupToggle = true;
+            _startWithWindows.Checked = !enabled;
+            _updatingStartupToggle = false;
+            _startWithWindows.ForeColor = Color.FromArgb(255, 150, 140);
+            _startWithWindows.Text = "Could not change startup setting: " + ex.Message;
+        }
+    }
+
+    private void InitializeTray()
+    {
+        var menu = new ContextMenuStrip();
+        _trayStatus.Enabled = false;
+        menu.Items.Add(_trayStatus);
+        menu.Items.Add(new ToolStripSeparator());
+        var showItem = new ToolStripMenuItem("Show PocketDesk");
+        showItem.Click += (_, _) => ShowFromTray();
+        menu.Items.Add(showItem);
+        _trayToggle.Click += async (_, _) =>
+        {
+            if (_lifetime is null) await StartAgentAsync();
+            else StopAgent();
+        };
+        menu.Items.Add(_trayToggle);
+        menu.Items.Add(new ToolStripSeparator());
+        var quitItem = new ToolStripMenuItem("Quit PocketDesk");
+        quitItem.Click += (_, _) =>
+        {
+            _allowClose = true;
+            StopAgent();
+            Close();
+        };
+        menu.Items.Add(quitItem);
+        _tray.Icon = SystemIcons.Application;
+        _tray.Text = "PocketDesk host";
+        _tray.ContextMenuStrip = menu;
+        _tray.DoubleClick += (_, _) => ShowFromTray();
+        _tray.Visible = true;
+        UpdateTrayStatus();
+    }
+
+    private void UpdateTrayStatus()
+    {
+        var running = _lifetime is not null;
+        var status = running ? "PocketDesk listening" : "PocketDesk paused";
+        _trayStatus.Text = status;
+        _trayToggle.Text = running ? "Pause agent" : "Resume agent";
+        _tray.Text = status;
+    }
+
+    private void HideToTray()
+    {
+        if (IsDisposed) return;
+        _tray.Visible = true;
+        ShowInTaskbar = false;
+        Hide();
+    }
+
+    private void ShowFromTray()
+    {
+        if (IsDisposed) return;
+        ShowInTaskbar = true;
+        if (!Visible) Show();
+        if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+        Activate();
+        BringToFront();
+    }
+
+    private void OnFormClosing(object? sender, FormClosingEventArgs e)
+    {
+        if (_allowClose) return;
+        if (e.CloseReason != CloseReason.UserClosing)
+        {
+            _allowClose = true;
+            StopAgent();
+            return;
+        }
+        e.Cancel = true;
+        HideToTray();
     }
 
     private async Task<bool> ApproveAndSubmitAsync(string prompt)
@@ -583,6 +888,8 @@ public sealed class MainForm : Form
         try { _tcpListener?.Stop(); } catch { }
         _listener = null;
         _tcpListener = null;
+        _approvedBluetoothPeers.Clear();
+        UpdateTrayStatus();
         if (!IsDisposed)
         {
             _start.Text = "Start PocketDesk agent";
@@ -591,6 +898,7 @@ public sealed class MainForm : Form
             _peer.Text = "No phone connected";
             _networkInfo.Text = $"Wi-Fi / Tailscale: port {NetworkPort} · start the agent to show an access code and laptop addresses.";
             _networkCode = "";
+            _accessCode.Text = "------";
         }
     }
 }

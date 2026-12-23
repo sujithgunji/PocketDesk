@@ -32,9 +32,11 @@ The screen is still sent as JPEG frames rather than a video codec. Wi-Fi can upd
 
 ### Windows laptop
 
-1. Start the PocketDesk Windows agent and click **Start PocketDesk agent**.
-2. Keep the agent open. It listens for Bluetooth and network connections and shows a temporary access code plus the laptop’s active IP addresses.
-3. If Windows Firewall asks, allow PocketDesk on the trusted network you plan to use.
+1. Start the PocketDesk Windows host. It starts its Bluetooth and network listeners automatically and shows a temporary access code plus the laptop’s active IP addresses.
+2. Pair Bluetooth devices in Windows and Android settings once. The laptop asks before allowing a new Bluetooth phone to control it. Network connections need the six-digit code and laptop approval.
+3. Minimize or close the host window to keep it in the system tray. Open the tray menu to show the window, pause or resume the agent, or quit.
+4. **Start PocketDesk with Windows** is off by default. Turn it on in the host window to launch PocketDesk hidden in the tray after you sign in; turn it off there to remove the startup entry.
+5. If Windows Firewall asks, allow PocketDesk on the trusted network you plan to use.
 
 ### Android phone
 
@@ -48,8 +50,8 @@ The screen is still sent as JPEG frames rather than a video codec. Wi-Fi can upd
 
 ## Security and limits
 
-- Keep the Windows agent open only while you want PocketDesk to control the laptop. A connected phone can view the screen and send mouse, keyboard, and app-launch actions.
-- Network connections require the temporary six-digit code. Bluetooth connections rely on the operating system’s Bluetooth pairing.
+- A running Windows host lets a connected phone view the screen and send mouse, keyboard, and app-launch actions. Use **Pause agent** or **Quit PocketDesk** in the tray menu to stop access.
+- Network connections require the temporary six-digit code and laptop approval. New Bluetooth devices require both operating-system pairing and laptop approval; approval lasts only until the host is stopped.
 - The Windows agent only accepts network peers from private local subnets and Tailscale address ranges, then checks the code.
 - Tailscale provides the encrypted Internet path. On a local Wi-Fi network, PocketDesk does not add a separate TLS layer; use a trusted network.
 - Internet mode is for a private Tailscale tailnet. Do not expose port 47831 through public router port forwarding.
@@ -70,7 +72,7 @@ Download the updated Android app from the [PocketDesk v0.4.0 GitHub Release](htt
 | Android integrity check | [SHA256SUMS.txt](https://github.com/sujithgunji/PocketDesk/releases/download/v0.4.0/SHA256SUMS.txt) | SHA-256 checksum for the v0.4.0 APK. |
 | Windows integrity check | `SHA256SUMS.txt` in the v0.3.0 release | SHA-256 checksums for the Windows files. |
 
-The Windows executable is not code-signed, so Windows may show an unknown-publisher notice. The older [v0.2.0 release](https://github.com/sujithgunji/PocketDesk/releases/tag/v0.2.0) is Bluetooth-only.
+The Windows executable is not code-signed, so Windows may show an unknown-publisher notice. The published Windows download is still v0.3.0 and does not contain the current tray, optional startup, or device approval changes in this source tree. A source push does not replace release downloads. The older [v0.2.0 release](https://github.com/sujithgunji/PocketDesk/releases/tag/v0.2.0) is Bluetooth-only.
 
 ## Build from source
 
@@ -86,18 +88,13 @@ The APK is created at `android/app/build/outputs/apk/debug/app-debug.apk`.
 
 ### Windows agent
 
-Install the .NET 10 SDK and run from the project folder:
+With the .NET 10 SDK available, build from the repository root:
 
 ```powershell
-dotnet publish .\windows-agent\PocketDesk.Host.csproj `
-  -c Release -r win-x64 --self-contained true `
-  -p:PublishSingleFile=true `
-  -p:IncludeNativeLibrariesForSelfExtract=true `
-  -p:EnableCompressionInSingleFile=true `
-  -o .\dist-v3\windows
+dotnet build .\windows-agent\PocketDesk.Host.csproj -c Release
 ```
 
-The standalone executable is written to `dist-v3/windows/`. The Android APK and packaged notices are also kept under `dist-v3/` when built for a release.
+Run `windows-agent\bin\Release\net10.0-windows\PocketDesk.Host.exe`. It starts listening automatically. Startup remains off until you enable **Start PocketDesk with Windows** in the host.
 
 ## Project layout
 
