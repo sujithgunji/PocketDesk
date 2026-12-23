@@ -35,6 +35,7 @@ import android.widget.TextView;
 import android.view.ViewGroup;
 import android.view.ViewConfiguration;
 import android.view.WindowManager;
+import android.view.animation.DecelerateInterpolator;
 import android.text.InputType;
 
 import org.json.JSONArray;
@@ -104,6 +105,8 @@ public class MainActivity extends Activity {
     private TextView mouseHint;
     private TextView fullScreenStatus;
     private TextView composerHint;
+    private String composerDraft = "";
+    private int connectionChoiceAnimationIndex;
     private View pointerView;
     private Bitmap lastFrame;
     private String laptopName = "your laptop";
@@ -144,24 +147,24 @@ public class MainActivity extends Activity {
 
     private void applyThemePalette() {
         if (lightTheme) {
-            bg = Color.rgb(247, 245, 239);
+            bg = Color.rgb(247, 245, 240);
             panel = Color.WHITE;
-            panelSoft = Color.rgb(240, 237, 229);
-            accent = Color.rgb(145, 106, 28);
-            primaryText = Color.rgb(40, 37, 31);
-            muted = Color.rgb(104, 99, 89);
-            outline = Color.rgb(222, 217, 205);
-            primaryButtonText = Color.rgb(35, 31, 24);
+            panelSoft = Color.rgb(238, 235, 228);
+            accent = Color.rgb(154, 115, 64);
+            primaryText = Color.rgb(42, 41, 38);
+            muted = Color.rgb(112, 110, 103);
+            outline = Color.rgb(220, 216, 207);
+            primaryButtonText = Color.rgb(255, 252, 246);
             setTheme(R.style.AppThemeLight);
         } else {
-            bg = Color.rgb(12, 11, 17);
-            panel = Color.rgb(21, 20, 29);
-            panelSoft = Color.rgb(31, 29, 40);
-            accent = Color.rgb(184, 157, 255);
-            primaryText = Color.rgb(246, 244, 250);
-            muted = Color.rgb(165, 161, 174);
-            outline = Color.rgb(48, 45, 59);
-            primaryButtonText = Color.rgb(24, 20, 34);
+            bg = Color.rgb(15, 16, 21);
+            panel = Color.rgb(25, 26, 33);
+            panelSoft = Color.rgb(33, 34, 42);
+            accent = Color.rgb(169, 149, 194);
+            primaryText = Color.rgb(239, 237, 242);
+            muted = Color.rgb(159, 157, 168);
+            outline = Color.rgb(57, 58, 69);
+            primaryButtonText = Color.rgb(30, 27, 35);
             setTheme(R.style.AppThemeDark);
         }
         if (getWindow() != null) {
@@ -202,63 +205,77 @@ public class MainActivity extends Activity {
         icon.setImageResource(R.mipmap.ic_launcher);
         icon.setScaleType(ImageView.ScaleType.CENTER_CROP);
         icon.setContentDescription("PocketDesk icon");
-        icon.setBackground(round(panelSoft, 14));
+        icon.setBackground(glassSurface(panelSoft, 14));
         icon.setClipToOutline(true);
         icon.setPadding(dp(3), dp(3), dp(3), dp(3));
         icon.setLayoutParams(new LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp)));
         return icon;
     }
 
-    private void addThemeSelector(LinearLayout target) {
-        LinearLayout row = new LinearLayout(this);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(14), dp(9), dp(9), dp(9));
-        row.setBackground(surface(panel, 14));
-        target.addView(row, matchWrap());
-        TextView label = text("Appearance", 14, primaryText, true);
-        row.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
+    private LinearLayout themeSelector() {
         LinearLayout segment = new LinearLayout(this);
         segment.setGravity(Gravity.CENTER);
         segment.setPadding(dp(3), dp(3), dp(3), dp(3));
-        segment.setBackground(round(panelSoft, 12));
-        row.addView(segment, new LinearLayout.LayoutParams(-2, dp(44)));
-        Button dark = button("Dark", !lightTheme);
-        Button light = button("Light", lightTheme);
-        dark.setTextSize(12);
-        light.setTextSize(12);
-        LinearLayout.LayoutParams segmentParams = new LinearLayout.LayoutParams(dp(68), dp(38));
-        segment.addView(dark, segmentParams);
-        LinearLayout.LayoutParams lightParams = new LinearLayout.LayoutParams(dp(68), dp(38));
-        segment.addView(light, lightParams);
+        segment.setBackground(glassSurface(panel, 14));
+        LinearLayout.LayoutParams selectorParams = new LinearLayout.LayoutParams(-2, dp(46));
+
+        Button dark = themeIconButton(R.drawable.ic_moon, "Dark theme", !lightTheme);
+        Button light = themeIconButton(R.drawable.ic_sun, "Light theme", lightTheme);
+        segment.addView(dark, new LinearLayout.LayoutParams(dp(40), dp(40)));
+        segment.addView(light, new LinearLayout.LayoutParams(dp(40), dp(40)));
         dark.setOnClickListener(v -> chooseTheme(false));
         light.setOnClickListener(v -> chooseTheme(true));
+        segment.setLayoutParams(selectorParams);
+        return segment;
+    }
+
+    private Button themeIconButton(int iconResource, String description, boolean selected) {
+        Button choice = iconButton(iconResource, description, false);
+        choice.setPadding(0, 0, 0, 0);
+        choice.setBackground(rippleSurface(selected ? accent : panelSoft, 12));
+        Drawable icon = choice.getCompoundDrawables()[0];
+        if (icon != null) icon.setTint(selected ? primaryButtonText : muted);
+        return choice;
     }
 
     private void showThemeChooser() {
-        new AlertDialog.Builder(this)
-                .setTitle("Choose appearance")
-                .setSingleChoiceItems(new String[]{"Dark · purple and black", "Light · white and gold"}, lightTheme ? 1 : 0,
-                        (dialog, which) -> {
-                            dialog.dismiss();
-                            chooseTheme(which == 1);
-                        })
-                .setNegativeButton("Cancel", null)
-                .show();
+        LinearLayout choices = new LinearLayout(this);
+        choices.setGravity(Gravity.CENTER);
+        choices.setPadding(dp(10), dp(10), dp(10), dp(10));
+        choices.setBackground(glassSurface(panel, 18));
+        Button dark = themeIconButton(R.drawable.ic_moon, "Dark theme", !lightTheme);
+        Button light = themeIconButton(R.drawable.ic_sun, "Light theme", lightTheme);
+        LinearLayout.LayoutParams darkParams = new LinearLayout.LayoutParams(dp(52), dp(52));
+        darkParams.rightMargin = dp(8);
+        choices.addView(dark, darkParams);
+        choices.addView(light, new LinearLayout.LayoutParams(dp(52), dp(52)));
+        AlertDialog dialog = new AlertDialog.Builder(this).create();
+        dialog.setView(choices, dp(10), dp(10), dp(10), dp(10));
+        dark.setOnClickListener(v -> { dialog.dismiss(); chooseTheme(false); });
+        light.setOnClickListener(v -> { dialog.dismiss(); chooseTheme(true); });
+        dialog.show();
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+            dialog.getWindow().setLayout(-2, -2);
+        }
+        animateDialogIn(dialog);
     }
 
     private void showConnectPage(String status) {
         visiblePage = "connect";
+        connectionChoiceAnimationIndex = 0;
         networkHostInput = null;
         networkPinInput = null;
         page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
         page.setPadding(dp(22), dp(22), dp(22), dp(22));
-        page.setBackgroundColor(bg);
+        page.setBackground(pageBackground());
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         scroll.setClipToPadding(false);
         scroll.addView(page);
         setContentView(scroll);
+        animatePageIn(scroll);
 
         LinearLayout brandRow = new LinearLayout(this);
         brandRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -271,9 +288,10 @@ public class MainActivity extends Activity {
         brandRow.addView(brandTitle, brandTitleParams);
         brandTitle.addView(text("PocketDesk", 18, primaryText, true));
         brandTitle.addView(text("Android remote desktop", 12, muted, false));
-        page.addView(space(18));
-        addThemeSelector(page);
-        page.addView(space(24));
+        LinearLayout.LayoutParams themeParams = new LinearLayout.LayoutParams(-2, -2);
+        themeParams.leftMargin = dp(8);
+        brandRow.addView(themeSelector(), themeParams);
+        page.addView(space(23));
         page.addView(text("Connect your laptop", 25, primaryText, true));
         page.addView(space(5));
         page.addView(text("Choose how this phone reaches your PC.", 14, muted, false));
@@ -303,7 +321,7 @@ public class MainActivity extends Activity {
         LinearLayout note = new LinearLayout(this);
         note.setGravity(Gravity.CENTER_VERTICAL);
         note.setPadding(dp(13), dp(12), dp(13), dp(12));
-        note.setBackground(surface(panel, 14));
+        note.setBackground(glassSurface(panel, 14));
         page.addView(note, matchWrap());
         ImageView agentIcon = iconView(R.drawable.ic_monitor, 21, "Windows agent");
         note.addView(agentIcon, new LinearLayout.LayoutParams(dp(30), dp(30)));
@@ -319,12 +337,12 @@ public class MainActivity extends Activity {
         choice.setGravity(Gravity.CENTER_VERTICAL);
         choice.setPadding(dp(13), dp(12), dp(12), dp(12));
         choice.setMinimumHeight(dp(72));
-        choice.setBackground(rippleSurface(panel, 14));
+        choice.setBackground(glassRippleSurface(panel, 14));
         LinearLayout.LayoutParams params = matchWrap();
         params.bottomMargin = dp(8);
         page.addView(choice, params);
         FrameLayout iconTile = new FrameLayout(this);
-        iconTile.setBackground(round(panelSoft, 12));
+        iconTile.setBackground(glassSurface(panelSoft, 12));
         choice.addView(iconTile, new LinearLayout.LayoutParams(dp(44), dp(44)));
         ImageView icon = iconView(iconResource, 22, name);
         iconTile.addView(icon, new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER));
@@ -339,6 +357,7 @@ public class MainActivity extends Activity {
         choice.addView(arrow, new LinearLayout.LayoutParams(dp(24), dp(24)));
         choice.setContentDescription(name + ". " + subtitle);
         choice.setOnClickListener(v -> action.run());
+        animateTileIn(choice, connectionChoiceAnimationIndex++ * 55L);
     }
 
     private void showNetworkConnectPage(String mode) {
@@ -352,11 +371,12 @@ public class MainActivity extends Activity {
         page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
         page.setPadding(dp(22), dp(20), dp(22), dp(22));
-        page.setBackgroundColor(bg);
+        page.setBackground(pageBackground());
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         scroll.addView(page);
         setContentView(scroll);
+        animatePageIn(scroll);
 
         LinearLayout topRow = new LinearLayout(this);
         topRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -370,10 +390,7 @@ public class MainActivity extends Activity {
         topRow.addView(titleGroup, titleParams);
         titleGroup.addView(text(mode, 17, primaryText, true));
         titleGroup.addView(text(mode.equals("Internet") ? "Private Tailscale connection" : "Local network connection", 12, muted, false));
-        Button appearance = button(lightTheme ? "Light" : "Dark", false);
-        appearance.setTextSize(12);
-        topRow.addView(appearance);
-        appearance.setOnClickListener(v -> showThemeChooser());
+        topRow.addView(themeSelector());
         back.setOnClickListener(v -> showConnectPage("Ready to connect"));
         page.addView(space(26));
         page.addView(text(mode.equals("Internet") ? "Connect from anywhere" : "Connect over Wi-Fi", 25, primaryText, true));
@@ -609,12 +626,13 @@ public class MainActivity extends Activity {
         page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
         page.setPadding(dp(20), dp(16), dp(20), dp(20));
-        page.setBackgroundColor(bg);
+        page.setBackground(pageBackground());
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         scroll.setClipToPadding(false);
         scroll.addView(page);
         setContentView(scroll);
+        animatePageIn(scroll);
 
         LinearLayout header = new LinearLayout(this);
         header.setGravity(Gravity.CENTER_VERTICAL);
@@ -628,10 +646,7 @@ public class MainActivity extends Activity {
         titleGroup.addView(text(laptopName, 15, primaryText, true));
         connectionStatus = text(connectionMode + " · Connected", 12, muted, false);
         titleGroup.addView(connectionStatus);
-        Button theme = button(lightTheme ? "Light" : "Dark", false);
-        theme.setTextSize(11);
-        header.addView(theme);
-        theme.setOnClickListener(v -> showThemeChooser());
+        header.addView(themeSelector());
         Button disconnect = iconButton(R.drawable.ic_close, "Disconnect", false);
         disconnect.setTextSize(12);
         LinearLayout.LayoutParams disconnectParams = new LinearLayout.LayoutParams(dp(42), dp(42));
@@ -717,36 +732,7 @@ public class MainActivity extends Activity {
         page.addView(contextControls, matchWrap());
         rebuildContextControls();
 
-        page.addView(space(12));
-        LinearLayout composerHeading = new LinearLayout(this);
-        composerHeading.setGravity(Gravity.CENTER_VERTICAL);
-        page.addView(composerHeading, matchWrap());
-        composerHeading.addView(text("Send to laptop", 17, primaryText, true), new LinearLayout.LayoutParams(0, -2, 1));
-        inputModeButton = button(promptInputMode ? "Prompt" : "Text", false);
-        inputModeButton.setTextSize(12);
-        composerHeading.addView(inputModeButton);
-        inputModeButton.setOnClickListener(v -> setPromptMode(!promptInputMode));
-        LinearLayout composer = card();
-        composer.setPadding(dp(12), dp(12), dp(12), dp(12));
-        LinearLayout.LayoutParams composerParams = matchWrap();
-        composerParams.topMargin = dp(7);
-        page.addView(composer, composerParams);
-        normalInput = edit(promptInputMode ? "Write a prompt…" : "Type a message…", 2);
-        normalInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
-        normalInput.setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_FLAG_NO_ENTER_ACTION);
-        composer.addView(normalInput, new LinearLayout.LayoutParams(-1, dp(72)));
-        Button sendInput = button(promptInputMode ? "Send for approval" : "Send text", true);
-        LinearLayout.LayoutParams sendInputParams = matchWrap();
-        sendInputParams.topMargin = dp(8);
-        composer.addView(sendInput, sendInputParams);
-        sendInput.setOnClickListener(v -> submitNormalInput());
-        TextView composerHint = text(promptInputMode
-                ? "Prompts wait for approval on the laptop."
-                : "Text is sent to the active laptop app.", 11, muted, false);
-        LinearLayout.LayoutParams hintParams = new LinearLayout.LayoutParams(-1, -2);
-        hintParams.topMargin = dp(8);
-        composer.addView(composerHint, hintParams);
-        this.composerHint = composerHint;
+        page.addView(space(10));
     }
 
     private void rebuildContextControls() {
@@ -758,8 +744,14 @@ public class MainActivity extends Activity {
         header.addView(text("App shortcuts", 14, primaryText, true), new LinearLayout.LayoutParams(0, -2, 1));
         TextView activeApp = text(activeAppName, 11, accent, true);
         activeApp.setPadding(dp(9), dp(5), dp(9), dp(5));
-        activeApp.setBackground(round(panelSoft, 9));
+        activeApp.setBackground(glassSurface(panelSoft, 9));
         header.addView(activeApp);
+        Button prompt = iconButton(R.drawable.ic_prompt, "Write an AI prompt", false);
+        prompt.setPadding(0, 0, 0, 0);
+        LinearLayout.LayoutParams promptParams = new LinearLayout.LayoutParams(dp(40), dp(40));
+        promptParams.leftMargin = dp(5);
+        header.addView(prompt, promptParams);
+        prompt.setOnClickListener(v -> showInputComposer(true));
         contextControls.addView(space(8));
         android.widget.HorizontalScrollView scroller = new android.widget.HorizontalScrollView(this);
         scroller.setHorizontalScrollBarEnabled(false);
@@ -769,14 +761,6 @@ public class MainActivity extends Activity {
         contextControls.addView(scroller, matchWrap());
         String name = activeAppName.toLowerCase(java.util.Locale.ROOT);
         if (isAssistant(name)) {
-            addContextButton(actions, "Write prompt", () -> {
-                setPromptMode(true);
-                if (normalInput != null) {
-                    normalInput.requestFocus();
-                    InputMethodManager manager = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
-                    if (manager != null) manager.showSoftInput(normalInput, InputMethodManager.SHOW_IMPLICIT);
-                } else if (fullScreen) openKeyboardOverlay();
-            });
             addContextButton(actions, "New line", () -> send("key", "key", "SHIFT+ENTER"));
         } else if (name.contains("browser") || name.contains("chrome") || name.contains("edge") || name.contains("firefox")) {
             addContextButton(actions, "Back", () -> send("key", "key", "ALT+LEFT"));
@@ -802,13 +786,8 @@ public class MainActivity extends Activity {
             addContextButton(actions, "Undo", () -> send("key", "key", "CTRL+Z"));
         } else {
             addContextButton(actions, "Keyboard", () -> {
-                if (normalInput != null) {
-                    normalInput.requestFocus();
-                    InputMethodManager manager = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
-                    if (manager != null) manager.showSoftInput(normalInput, InputMethodManager.SHOW_IMPLICIT);
-                }
+                showInputComposer(false);
             });
-            addContextButton(actions, "Prompt", () -> setPromptMode(true));
         }
     }
 
@@ -867,12 +846,79 @@ public class MainActivity extends Activity {
                 : "Text is sent to the active laptop app.");
     }
 
+    private void showInputComposer(boolean prompt) {
+        setPromptMode(prompt);
+        LinearLayout composer = new LinearLayout(this);
+        composer.setOrientation(LinearLayout.VERTICAL);
+        composer.setPadding(dp(15), dp(14), dp(15), dp(15));
+        composer.setBackground(glassSurface(panel, 22));
+
+        LinearLayout header = new LinearLayout(this);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        composer.addView(header, matchWrap());
+        header.addView(text("Send to laptop", 17, primaryText, true), new LinearLayout.LayoutParams(0, -2, 1));
+        inputModeButton = button(promptInputMode ? "Prompt" : "Text", false);
+        inputModeButton.setTextSize(12);
+        header.addView(inputModeButton);
+        inputModeButton.setOnClickListener(v -> setPromptMode(!promptInputMode));
+        Button close = iconButton(R.drawable.ic_close, "Close prompt composer", false);
+        LinearLayout.LayoutParams closeParams = new LinearLayout.LayoutParams(dp(40), dp(40));
+        closeParams.leftMargin = dp(6);
+        header.addView(close, closeParams);
+
+        normalInput = edit(promptInputMode ? "Write a prompt…" : "Type a message…", 4);
+        normalInput.setText(composerDraft);
+        normalInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        normalInput.setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_FLAG_NO_ENTER_ACTION);
+        LinearLayout.LayoutParams inputParams = new LinearLayout.LayoutParams(-1, dp(112));
+        inputParams.topMargin = dp(10);
+        composer.addView(normalInput, inputParams);
+
+        composerHint = text(promptInputMode
+                ? "Prompts wait for approval on the laptop."
+                : "Text is sent to the active laptop app.", 11, muted, false);
+        LinearLayout.LayoutParams hintParams = new LinearLayout.LayoutParams(-1, -2);
+        hintParams.topMargin = dp(8);
+        composer.addView(composerHint, hintParams);
+        Button sendInput = button(promptInputMode ? "Send for approval" : "Send text", true);
+        LinearLayout.LayoutParams sendParams = matchWrap();
+        sendParams.topMargin = dp(12);
+        composer.addView(sendInput, sendParams);
+
+        AlertDialog dialog = new AlertDialog.Builder(this).create();
+        dialog.setView(composer, dp(10), dp(10), dp(10), dp(10));
+        close.setOnClickListener(v -> dialog.dismiss());
+        sendInput.setOnClickListener(v -> {
+            submitNormalInput();
+            dialog.dismiss();
+        });
+        dialog.setOnDismissListener(ignored -> {
+            if (normalInput != null) composerDraft = normalInput.getText().toString();
+            normalInput = null;
+            inputModeButton = null;
+            composerHint = null;
+        });
+        dialog.show();
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+            dialog.getWindow().setLayout(-1, -2);
+        }
+        animateDialogIn(dialog);
+        normalInput.requestFocus();
+        normalInput.postDelayed(() -> {
+            if (normalInput == null || !normalInput.hasWindowFocus()) return;
+            InputMethodManager manager = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (manager != null) manager.showSoftInput(normalInput, InputMethodManager.SHOW_IMPLICIT);
+        }, 120);
+    }
+
     private void submitNormalInput() {
         if (normalInput == null) return;
         String value = normalInput.getText().toString().trim();
         if (value.isEmpty()) return;
         send(promptInputMode ? "prompt" : "type", "text", value);
         normalInput.setText("");
+        composerDraft = "";
         hideKeyboard(normalInput);
         if (connectionStatus != null && promptInputMode) connectionStatus.setText("Prompt sent · waiting for laptop approval");
     }
@@ -1152,9 +1198,7 @@ public class MainActivity extends Activity {
         }
 
         inputOverlay = card();
-        GradientDrawable overlayBorder = round(panel, 20);
-        overlayBorder.setStroke(dp(1), outline);
-        inputOverlay.setBackground(overlayBorder);
+        inputOverlay.setBackground(glassSurface(panel, 20));
         inputOverlay.setVisibility(View.GONE);
         LinearLayout overlayTop = new LinearLayout(this);
         overlayTop.setGravity(Gravity.CENTER_VERTICAL);
@@ -1254,7 +1298,17 @@ public class MainActivity extends Activity {
         FrameLayout.LayoutParams keyboardParams = new FrameLayout.LayoutParams(dp(58), dp(50), Gravity.BOTTOM | Gravity.END);
         keyboardParams.setMargins(0, 0, dp(12), dp(12));
         fullScreenRoot.addView(keyboard, keyboardParams);
+
+        Button prompt = iconButton(R.drawable.ic_prompt, "Write an AI prompt", false);
+        FrameLayout.LayoutParams promptParams = new FrameLayout.LayoutParams(dp(44), dp(44), Gravity.BOTTOM | Gravity.END);
+        promptParams.setMargins(0, 0, dp(78), dp(15));
+        fullScreenRoot.addView(prompt, promptParams);
+        prompt.setOnClickListener(v -> {
+            setPromptMode(true);
+            openKeyboardOverlay();
+        });
         setContentView(fullScreenRoot);
+        animatePageIn(fullScreenRoot);
     }
 
     private Button addDockButton(LinearLayout row, String label, Runnable action) {
@@ -1446,6 +1500,7 @@ public class MainActivity extends Activity {
 
     private Button iconButton(int iconResource, String description, boolean primary) {
         Button view = button("", primary);
+        view.setMinHeight(dp(36));
         view.setContentDescription(description);
         Drawable drawable = getDrawable(iconResource);
         if (drawable != null) {
@@ -1490,15 +1545,87 @@ public class MainActivity extends Activity {
         return view;
     }
 
+    private Drawable pageBackground() {
+        int[] colors = lightTheme
+                ? new int[]{Color.rgb(252, 250, 245), Color.rgb(239, 236, 229)}
+                : new int[]{Color.rgb(19, 20, 26), Color.rgb(13, 14, 19)};
+        GradientDrawable background = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, colors);
+        background.setCornerRadius(0);
+        return background;
+    }
+
     private GradientDrawable surface(int color, int radius) {
-        GradientDrawable drawable = round(color, radius);
-        drawable.setStroke(dp(1), outline);
+        return glassSurface(color, radius);
+    }
+
+    private GradientDrawable glassSurface(int color, int radius) {
+        int highlight = lightTheme ? Color.WHITE : Color.rgb(213, 203, 225);
+        int topColor = blendColor(color, highlight, lightTheme ? 0.28f : 0.12f);
+        int topAlpha = lightTheme ? 232 : 208;
+        int bottomAlpha = lightTheme ? 216 : 184;
+        int[] colors = new int[]{
+                Color.argb(topAlpha, Color.red(topColor), Color.green(topColor), Color.blue(topColor)),
+                Color.argb(bottomAlpha, Color.red(color), Color.green(color), Color.blue(color))
+        };
+        GradientDrawable drawable = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, colors);
+        drawable.setCornerRadius(dp(radius));
+        int stroke = lightTheme ? Color.argb(172, 255, 255, 255) : Color.argb(58, 255, 255, 255);
+        drawable.setStroke(dp(1), stroke);
         return drawable;
+    }
+
+    private int blendColor(int base, int overlay, float amount) {
+        int red = Math.round(Color.red(base) * (1 - amount) + Color.red(overlay) * amount);
+        int green = Math.round(Color.green(base) * (1 - amount) + Color.green(overlay) * amount);
+        int blue = Math.round(Color.blue(base) * (1 - amount) + Color.blue(overlay) * amount);
+        return Color.rgb(red, green, blue);
+    }
+
+    private void animatePageIn(View view) {
+        view.setAlpha(0f);
+        view.setTranslationY(dp(8));
+        view.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setDuration(260)
+                .setInterpolator(new DecelerateInterpolator(1.6f))
+                .start();
+    }
+
+    private void animateTileIn(View view, long delayMillis) {
+        view.setAlpha(0f);
+        view.setTranslationY(dp(7));
+        view.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setStartDelay(delayMillis)
+                .setDuration(230)
+                .setInterpolator(new DecelerateInterpolator(1.5f))
+                .start();
+    }
+
+    private void animateDialogIn(AlertDialog dialog) {
+        if (dialog.getWindow() == null) return;
+        View decor = dialog.getWindow().getDecorView();
+        decor.setAlpha(0f);
+        decor.setScaleX(0.97f);
+        decor.setScaleY(0.97f);
+        decor.animate()
+                .alpha(1f)
+                .scaleX(1f)
+                .scaleY(1f)
+                .setDuration(190)
+                .setInterpolator(new DecelerateInterpolator(1.4f))
+                .start();
     }
 
     private Drawable rippleSurface(int color, int radius) {
         int rippleColor = lightTheme ? 0x1F17130C : 0x32FFFFFF;
         return new RippleDrawable(ColorStateList.valueOf(rippleColor), surface(color, radius), null);
+    }
+
+    private Drawable glassRippleSurface(int color, int radius) {
+        return rippleSurface(color, radius);
     }
 
     private GradientDrawable round(int color, int radius) {

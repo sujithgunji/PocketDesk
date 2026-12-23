@@ -18,7 +18,7 @@ The Internet mode uses Tailscale to provide private connectivity between the dev
 
 - Shows the laptop’s primary display as compressed screen frames.
 - Offers relative touchpad controls, direct touch, tap-to-click, double-tap-and-drag, two-finger right-click, and scroll mode.
-- Includes persistent dark purple-and-black and light white-and-gold themes, plus a custom Android launcher icon.
+- Includes a restrained graphite-and-lavender dark palette and warm ivory-and-brass light palette, plus a custom Android launcher icon.
 - Provides a full-screen desktop view with a bordered keyboard button and compact controls.
 - Lists up to 100 Windows Start menu shortcuts so you can launch installed apps from your phone.
 - Changes its quick controls for common app types, including browsers, terminals, files, chat apps, VS Code, and assistant apps such as ChatGPT, Claude, Perplexity, Codex, Copilot, and Gemini. It follows the active laptop window; an app also needs a Start menu shortcut to appear in the launcher.
@@ -61,18 +61,18 @@ The screen is still sent as JPEG frames rather than a video codec. Wi-Fi can upd
 
 ## Downloads
 
-Download the updated Android app from the [PocketDesk v0.4.0 GitHub Release](https://github.com/sujithgunji/PocketDesk/releases/tag/v0.4.0). The Windows agent is unchanged from [v0.3.0](https://github.com/sujithgunji/PocketDesk/releases/tag/v0.3.0):
+Download the updated Android app from the [PocketDesk v0.5.0 GitHub Release](https://github.com/sujithgunji/PocketDesk/releases/tag/v0.5.0). The Windows agent remains available from [v0.3.0](https://github.com/sujithgunji/PocketDesk/releases/tag/v0.3.0):
 
 | Device | Download | What it is |
 | --- | --- | --- |
-| Android phone | [PocketDesk-Android-v0.4.0.apk](https://github.com/sujithgunji/PocketDesk/releases/download/v0.4.0/PocketDesk-Android-v0.4.0.apk) | Updated development-signed APK with themes, app icon, and improved mouse gestures. |
+| Android phone | [PocketDesk-Android-v0.5.0.apk](https://github.com/sujithgunji/PocketDesk/releases/download/v0.5.0/PocketDesk-Android-v0.5.0.apk) | Development-signed APK with glass tiles, icon-only theme selection, and a compact prompt editor. |
 | Windows 64-bit laptop (recommended) | `PocketDesk-Windows-x64-v0.3.0.zip` | Portable agent and third-party notices. Extract it, then run the `.exe`. |
 | Windows 64-bit laptop (direct) | `PocketDesk-Windows-x64-v0.3.0.exe` | Standalone agent with the .NET runtime included. |
 | Windows notices | `PocketDesk-THIRD-PARTY-NOTICES-v0.3.0.zip` | License notices for bundled dependencies and the .NET runtime. |
-| Android integrity check | [SHA256SUMS.txt](https://github.com/sujithgunji/PocketDesk/releases/download/v0.4.0/SHA256SUMS.txt) | SHA-256 checksum for the v0.4.0 APK. |
+| Android integrity check | [SHA256SUMS.txt](https://github.com/sujithgunji/PocketDesk/releases/download/v0.5.0/SHA256SUMS.txt) | SHA-256 checksum for the v0.5.0 APK. |
 | Windows integrity check | `SHA256SUMS.txt` in the v0.3.0 release | SHA-256 checksums for the Windows files. |
 
-The Windows executable is not code-signed, so Windows may show an unknown-publisher notice. The published Windows download is still v0.3.0 and does not contain the current tray, optional startup, or device approval changes in this source tree. A source push does not replace release downloads. The older [v0.2.0 release](https://github.com/sujithgunji/PocketDesk/releases/tag/v0.2.0) is Bluetooth-only.
+The Windows executable is not code-signed, so Windows may show an unknown-publisher notice. The Windows download remains v0.3.0. The older [v0.2.0 release](https://github.com/sujithgunji/PocketDesk/releases/tag/v0.2.0) is Bluetooth-only.
 
 ## Build from source
 
@@ -103,7 +103,8 @@ android/              Android phone app source
 windows-agent/        Windows desktop agent source
 third-party-licenses/ Third-party license texts and notices
 dist-v3/              v0.3.0 download index and local distribution files
-dist-v4/              v0.4.0 Android update index and local APK
+dist-v4/              v0.4.0 Android release index and checksum
+dist-v5/              v0.5.0 Android release index and checksum
 ```
 
 The Windows agent uses 32feet.NET for Bluetooth Classic. See `THIRD-PARTY-NOTICES.md` and `third-party-licenses/` for dependency notices.
