@@ -17,9 +17,9 @@ The Internet mode uses Tailscale to provide private connectivity between the dev
 ## What PocketDesk does
 
 - Shows the laptop’s primary display as compressed screen frames.
-- Offers relative touchpad controls, direct touch, tap-to-click, double-tap-and-drag, two-finger right-click, and scroll mode.
+- Offers relative touchpad controls, direct touch, tap-to-click, double-tap-and-drag, two-finger right-click, and a side scroll rail.
 - Includes a restrained graphite-and-lavender dark palette and warm ivory-and-brass light palette, plus a custom Android launcher icon.
-- Provides a full-screen desktop view with a bordered keyboard button and compact controls.
+- Provides a full-screen desktop view with a bordered on-screen keyboard panel and compact controls.
 - Lists up to 100 Windows Start menu shortcuts so you can launch installed apps from your phone.
 - Changes its quick controls for common app types, including browsers, terminals, files, chat apps, VS Code, and assistant apps such as ChatGPT, Claude, Perplexity, Codex, Copilot, and Gemini. It follows the active laptop window; an app also needs a Start menu shortcut to appear in the launcher.
 - Lets you type text into the active app or send a prompt for laptop-side approval.
@@ -45,8 +45,8 @@ The screen is still sent as JPEG frames rather than a video codec. Wi-Fi can upd
 3. For Bluetooth, pair the phone and laptop in Android and Windows settings, then choose the laptop.
 4. For Wi-Fi, enter a laptop Wi-Fi address from the Windows agent and its access code.
 5. For Internet, start Tailscale on both devices, sign them into the same tailnet, and enter the laptop’s Tailscale address and access code.
-6. Tap the desktop to click. Touchpad mode moves the pointer relative to your finger; swipe to move, and double-tap then drag to hold the left mouse button. Two fingers send a right-click. Choose **Direct** when you want the pointer to follow the exact point touched on the desktop.
-7. Use the app controls for common actions. Open **More** in full-screen mode for app-specific shortcuts. The keyboard button opens a bordered keyboard panel.
+6. Tap the desktop to click. Touchpad mode moves the pointer relative to your finger; swipe to move, and double-tap then drag to keep a click held while moving. Two fingers send a right-click. Choose **Direct** when you want the pointer to follow the exact point touched on the desktop.
+7. Use the app controls for common actions. Open **More** in full-screen mode for app-specific shortcuts. The on-screen keyboard opens in a bordered panel.
 
 ## Security and limits
 
@@ -61,15 +61,15 @@ The screen is still sent as JPEG frames rather than a video codec. Wi-Fi can upd
 
 ## Downloads
 
-Download the updated Android app from the [PocketDesk v0.5.0 GitHub Release](https://github.com/sujithgunji/PocketDesk/releases/tag/v0.5.0). The Windows agent remains available from [v0.3.0](https://github.com/sujithgunji/PocketDesk/releases/tag/v0.3.0):
+Download the updated Android app from the [PocketDesk v0.5.1 GitHub Release](https://github.com/sujithgunji/PocketDesk/releases/tag/v0.5.1). The Windows agent remains available from [v0.3.0](https://github.com/sujithgunji/PocketDesk/releases/tag/v0.3.0):
 
 | Device | Download | What it is |
 | --- | --- | --- |
-| Android phone | [PocketDesk-Android-v0.5.0.apk](https://github.com/sujithgunji/PocketDesk/releases/download/v0.5.0/PocketDesk-Android-v0.5.0.apk) | Development-signed APK with glass tiles, icon-only theme selection, and a compact prompt editor. |
+| Android phone | [PocketDesk-Android-v0.5.1.apk](https://github.com/sujithgunji/PocketDesk/releases/download/v0.5.1/PocketDesk-Android-v0.5.1.apk) | Development-signed APK with glass tiles, icon-only theme selection, side scrolling, and a compact prompt editor. |
 | Windows 64-bit laptop (recommended) | `PocketDesk-Windows-x64-v0.3.0.zip` | Portable agent and third-party notices. Extract it, then run the `.exe`. |
 | Windows 64-bit laptop (direct) | `PocketDesk-Windows-x64-v0.3.0.exe` | Standalone agent with the .NET runtime included. |
 | Windows notices | `PocketDesk-THIRD-PARTY-NOTICES-v0.3.0.zip` | License notices for bundled dependencies and the .NET runtime. |
-| Android integrity check | [SHA256SUMS.txt](https://github.com/sujithgunji/PocketDesk/releases/download/v0.5.0/SHA256SUMS.txt) | SHA-256 checksum for the v0.5.0 APK. |
+| Android integrity check | [SHA256SUMS.txt](https://github.com/sujithgunji/PocketDesk/releases/download/v0.5.1/SHA256SUMS.txt) | SHA-256 checksum for the v0.5.1 APK. |
 | Windows integrity check | `SHA256SUMS.txt` in the v0.3.0 release | SHA-256 checksums for the Windows files. |
 
 The Windows executable is not code-signed, so Windows may show an unknown-publisher notice. The Windows download remains v0.3.0. The older [v0.2.0 release](https://github.com/sujithgunji/PocketDesk/releases/tag/v0.2.0) is Bluetooth-only.
@@ -105,6 +105,7 @@ third-party-licenses/ Third-party license texts and notices
 dist-v3/              v0.3.0 download index and local distribution files
 dist-v4/              v0.4.0 Android release index and checksum
 dist-v5/              v0.5.0 Android release index and checksum
+dist-v5.1/            v0.5.1 Android release index and checksum
 ```
 
 The Windows agent uses 32feet.NET for Bluetooth Classic. See `THIRD-PARTY-NOTICES.md` and `third-party-licenses/` for dependency notices.

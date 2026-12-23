@@ -12,7 +12,9 @@ import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.Drawable;
@@ -94,10 +96,8 @@ public class MainActivity extends Activity {
     private LinearLayout inputOverlay;
     private EditText overlayInput;
     private Button overlayModeButton;
-    private Button overlayScrollButton;
     private Button overlayTouchModeButton;
     private Button overlaySubmitButton;
-    private Button scrollModeButton;
     private Button touchModeButton;
     private Button inputModeButton;
     private EditText normalInput;
@@ -112,7 +112,6 @@ public class MainActivity extends Activity {
     private String laptopName = "your laptop";
     private boolean connected = false;
     private boolean fullScreen = false;
-    private boolean scrollMode = false;
     private boolean mouseHeld = false;
     private boolean promptInputMode = false;
     private float lastPointerX = 0.5f;
@@ -625,7 +624,7 @@ public class MainActivity extends Activity {
         fullScreen = false;
         page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
-        page.setPadding(dp(20), dp(16), dp(20), dp(20));
+        page.setPadding(dp(20), dp(26), dp(20), dp(20));
         page.setBackground(pageBackground());
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
@@ -673,9 +672,16 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams previewParams = matchWrap();
         previewParams.topMargin = dp(5);
         page.addView(previewCard, previewParams);
+        LinearLayout displayRow = new LinearLayout(this);
+        displayRow.setOrientation(LinearLayout.HORIZONTAL);
+        previewCard.addView(displayRow, new LinearLayout.LayoutParams(-1, dp(220)));
         FrameLayout frame = new FrameLayout(this);
         frame.setBackground(round(lightTheme ? Color.rgb(239, 237, 230) : Color.rgb(8, 8, 12), 12));
-        previewCard.addView(frame, new LinearLayout.LayoutParams(-1, dp(220)));
+        displayRow.addView(frame, new LinearLayout.LayoutParams(0, -1, 1));
+        ScrollRailView scrollRail = new ScrollRailView(this);
+        LinearLayout.LayoutParams scrollRailParams = new LinearLayout.LayoutParams(dp(30), -1);
+        scrollRailParams.leftMargin = dp(5);
+        displayRow.addView(scrollRail, scrollRailParams);
         screenPreview = new ImageView(this);
         screenPreview.setScaleType(ImageView.ScaleType.FIT_CENTER);
         screenPreview.setContentDescription("Laptop screen. Swipe to move the pointer, tap to click, and double-tap then drag to hold the left button.");
@@ -718,9 +724,7 @@ public class MainActivity extends Activity {
         LinearLayout pointerRow = new LinearLayout(this);
         page.addView(pointerRow, matchWrap());
         touchModeButton = addToolButton(pointerRow, relativeTouchpad ? "Touchpad" : "Direct", this::toggleTouchMode);
-        scrollModeButton = addToolButton(pointerRow, scrollMode ? "Scroll on" : "Scroll", this::toggleScrollMode);
         styleToggleButton(touchModeButton, true);
-        styleToggleButton(scrollModeButton, scrollMode);
         Button rightClick = addToolButton(pointerRow, "Right click", () -> sendCoordinates("rightClick", lastPointerX, lastPointerY));
         Button apps = addToolButton(pointerRow, "Apps", this::requestInstalledApps);
         rightClick.setTextSize(11);
@@ -988,20 +992,6 @@ public class MainActivity extends Activity {
         if (connectionStatus != null) connectionStatus.setText(connectionMode + " · " + laptopName);
     }
 
-    private void toggleScrollMode() {
-        scrollMode = !scrollMode;
-        String label = scrollMode ? "Scrolling" : "Scroll";
-        if (scrollModeButton != null) scrollModeButton.setText(label);
-        if (overlayScrollButton != null) overlayScrollButton.setText(label);
-        styleToggleButton(scrollModeButton, scrollMode);
-        styleToggleButton(overlayScrollButton, scrollMode);
-        if (mouseHint != null) mouseHint.setText(scrollMode
-                ? "Scroll mode · swipe vertically over the laptop screen"
-                : relativeTouchpad
-                ? "Touchpad · swipe to move · tap to click · double-tap and drag"
-                : "Direct · tap to move and click · double-tap and drag");
-    }
-
     private void toggleTouchMode() {
         relativeTouchpad = !relativeTouchpad;
         if (touchModeButton != null) touchModeButton.setText(relativeTouchpad ? "Touchpad" : "Direct");
@@ -1039,8 +1029,8 @@ public class MainActivity extends Activity {
         float displayH = lastFrame.getHeight() * scale;
         float left = (viewW - displayW) / 2f;
         float top = (viewH - displayH) / 2f;
-        pointerView.setX(left + lastPointerX * displayW - dp(9));
-        pointerView.setY(top + lastPointerY * displayH - dp(9));
+        pointerView.setX(screenPreview.getX() + left + lastPointerX * displayW - dp(9));
+        pointerView.setY(screenPreview.getY() + top + lastPointerY * displayH - dp(9));
         pointerView.setVisibility(View.VISIBLE);
     }
 
@@ -1067,7 +1057,7 @@ public class MainActivity extends Activity {
                 }
                 return true;
             case MotionEvent.ACTION_POINTER_DOWN:
-                if (event.getPointerCount() >= 2 && !scrollMode) {
+                if (event.getPointerCount() >= 2) {
                     rightClickGesture = true;
                     secondTapCandidate = false;
                     lastTapAt = 0;
@@ -1075,12 +1065,6 @@ public class MainActivity extends Activity {
                 }
                 return true;
             case MotionEvent.ACTION_MOVE:
-                if (scrollMode) {
-                    int delta = Math.round((lastTouchY - event.getY()) * 2.5f);
-                    if (Math.abs(delta) >= 8) send("scroll", "delta", delta);
-                    lastTouchY = event.getY();
-                    return true;
-                }
                 if (rightClickGesture) return true;
                 float moveX;
                 float moveY;
@@ -1113,7 +1097,7 @@ public class MainActivity extends Activity {
                 lastTouchY = event.getY();
                 return true;
             case MotionEvent.ACTION_UP:
-                if (!scrollMode && !rightClickGesture && !dragStarted && !gestureMoved) {
+                if (!rightClickGesture && !dragStarted && !gestureMoved) {
                     if (relativeTouchpad) sendCoordinates("click", lastPointerX, lastPointerY);
                     else {
                         float[] point = screenCoordinates(event.getX(), event.getY(), view.getWidth(), view.getHeight());
@@ -1188,10 +1172,18 @@ public class MainActivity extends Activity {
         }
         fullScreenRoot = new FrameLayout(this);
         fullScreenRoot.setBackgroundColor(Color.BLACK);
-        fullScreenRoot.addView(screenPreview, new FrameLayout.LayoutParams(-1, -1));
+        FrameLayout.LayoutParams screenParams = new FrameLayout.LayoutParams(-1, -1);
+        screenParams.setMargins(dp(10), dp(68), dp(10), dp(8));
+        fullScreenRoot.addView(screenPreview, screenParams);
         if (screenPlaceholder != null) {
-            fullScreenRoot.addView(screenPlaceholder, new FrameLayout.LayoutParams(-1, -1));
+            FrameLayout.LayoutParams placeholderParams = new FrameLayout.LayoutParams(-1, -1);
+            placeholderParams.setMargins(dp(10), dp(68), dp(10), dp(8));
+            fullScreenRoot.addView(screenPlaceholder, placeholderParams);
         }
+        ScrollRailView scrollRail = new ScrollRailView(this);
+        FrameLayout.LayoutParams scrollRailParams = new FrameLayout.LayoutParams(dp(40), -1, Gravity.END | Gravity.CENTER_VERTICAL);
+        scrollRailParams.setMargins(0, dp(84), dp(10), dp(78));
+        fullScreenRoot.addView(scrollRail, scrollRailParams);
         if (pointerView != null) {
             fullScreenRoot.addView(pointerView, new FrameLayout.LayoutParams(dp(18), dp(18)));
             updatePointerIndicator();
@@ -1239,7 +1231,6 @@ public class MainActivity extends Activity {
         FrameLayout.LayoutParams toolbarParams = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.START);
         toolbarParams.setMargins(dp(12), 0, dp(76), dp(12));
         overlayTouchModeButton = addDockButton(toolbar, relativeTouchpad ? "Touchpad" : "Direct", this::toggleTouchMode);
-        overlayScrollButton = addDockButton(toolbar, scrollMode ? "Scrolling" : "Scroll", this::toggleScrollMode);
         Button more = addDockButton(toolbar, "More", () -> {});
         more.setOnClickListener(v -> {
             android.widget.PopupMenu menu = new android.widget.PopupMenu(this, more);
@@ -1362,7 +1353,6 @@ public class MainActivity extends Activity {
         inputOverlay = null;
         overlayInput = null;
         overlayModeButton = null;
-        overlayScrollButton = null;
         overlayTouchModeButton = null;
         overlaySubmitButton = null;
         fullScreenStatus = null;
@@ -1543,6 +1533,87 @@ public class MainActivity extends Activity {
         view.setPadding(dp(13), dp(11), dp(13), dp(11));
         view.setBackground(surface(panelSoft, 13));
         return view;
+    }
+
+    private final class ScrollRailView extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private float thumbY = -1f;
+        private float lastY;
+        private boolean dragging;
+
+        ScrollRailView(Context context) {
+            super(context);
+            setBackground(glassSurface(panelSoft, 16));
+            setContentDescription("Scroll laptop vertically");
+            setFocusable(true);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            float centerX = getWidth() / 2f;
+            float top = dp(13);
+            float bottom = Math.max(top + dp(30), getHeight() - dp(13));
+            float middle = (top + bottom) / 2f;
+            if (thumbY < 0f) thumbY = middle;
+
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(lightTheme
+                    ? Color.argb(70, Color.red(accent), Color.green(accent), Color.blue(accent))
+                    : Color.argb(76, 239, 237, 242));
+            canvas.drawRoundRect(centerX - dp(2), top, centerX + dp(2), bottom, dp(2), dp(2), paint);
+
+            float thumbHalf = dp(23);
+            thumbY = Math.max(top + thumbHalf, Math.min(bottom - thumbHalf, thumbY));
+            paint.setColor(Color.argb(236, Color.red(accent), Color.green(accent), Color.blue(accent)));
+            canvas.drawRoundRect(centerX - dp(7), thumbY - thumbHalf, centerX + dp(7), thumbY + thumbHalf,
+                    dp(7), dp(7), paint);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(dp(1));
+            paint.setColor(Color.argb(lightTheme ? 170 : 100,
+                    Color.red(primaryText), Color.green(primaryText), Color.blue(primaryText)));
+            canvas.drawRoundRect(centerX - dp(7), thumbY - thumbHalf, centerX + dp(7), thumbY + thumbHalf,
+                    dp(7), dp(7), paint);
+            paint.setStyle(Paint.Style.FILL);
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent event) {
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    dragging = true;
+                    lastY = event.getY();
+                    thumbY = lastY;
+                    invalidate();
+                    return true;
+                case MotionEvent.ACTION_MOVE:
+                    if (!dragging) return false;
+                    int delta = Math.round((lastY - event.getY()) * 3f);
+                    if (delta != 0) send("scroll", "delta", delta);
+                    lastY = event.getY();
+                    thumbY = lastY;
+                    invalidate();
+                    return true;
+                case MotionEvent.ACTION_UP:
+                    dragging = false;
+                    thumbY = event.getY();
+                    invalidate();
+                    performClick();
+                    return true;
+                case MotionEvent.ACTION_CANCEL:
+                    dragging = false;
+                    invalidate();
+                    return true;
+                default:
+                    return true;
+            }
+        }
+
+        @Override
+        public boolean performClick() {
+            super.performClick();
+            return true;
+        }
     }
 
     private Drawable pageBackground() {

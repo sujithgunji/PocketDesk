@@ -12,6 +12,7 @@ dist-v3/notices/
 dist-v3/*.zip
 dist-v4/android/
 dist-v5/android/
+dist-v5.1/android/
 release-assets/
 .tools/
 *.user
