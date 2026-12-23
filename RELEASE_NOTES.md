@@ -1,10 +1,12 @@
 # PocketDesk v0.5.1
 
-The v0.5.1 Android update replaces scroll mode with a vertical scroll rail beside the desktop view. The same rail is available in full-screen mode. The normal remote view has more space above the display, and full-screen mode leaves a clear gap above it.
+The v0.5.1 update includes a Windows host and an Android app that can quickly reconnect to a previously approved laptop. After a first network connection is approved and remembered, the phone can reconnect without asking for the address or code again. Phones from earlier releases need one code-approved connection to create the saved credential. The host has a setting to allow or block remembered phones; choosing to remember a phone enables it, and first-time phones still require a code and laptop approval.
+
+The Windows host opens in a visible floating panel at the top of the screen, starts its listeners automatically, and retains tray controls. Windows startup remains off until enabled. The Android app replaces scroll mode with a vertical scroll rail beside the desktop view and leaves more space above the display in normal and full-screen modes.
 
 This update retains the glass-tile styling, icon-only moon-and-sun theme selection, understated graphite-and-lavender dark palette, warm ivory-and-brass light palette, and animated transitions. The app-specific shortcut area no longer carries an extra explanatory caption.
 
-The v0.5.1 GitHub release contains the Android APK and its SHA-256 checksum. The earlier v0.5.0 and v0.4.0 Android releases remain available. Windows downloads remain in the v0.3.0 release.
+The v0.5.1 GitHub release contains the Android APK, a self-contained Windows host executable and ZIP, license notices, and checksums. The earlier v0.5.0 and v0.4.0 Android releases remain available.
 
 ## Known limitations
 

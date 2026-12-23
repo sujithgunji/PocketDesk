@@ -12,11 +12,13 @@ namespace PocketDesk.Host;
 
 public sealed class MainForm : Form
 {
+    private enum DeviceApprovalChoice { Denied, Once, Remember }
+
     private static readonly Guid ServiceUuid = Guid.Parse("7c7e0001-5a8c-4d42-9a0c-0f8f7c7e0001");
     private const int MaxPacketSize = 4 * 1024 * 1024;
     private const int NetworkPort = 47831;
+    private const int DiscoveryPort = 47832;
     private const string StartupValueName = "PocketDesk";
-    private readonly bool _startInBackground;
     private readonly Label _status = new();
     private readonly Label _peer = new();
     private readonly Label _networkInfo = new();
@@ -25,27 +27,34 @@ public sealed class MainForm : Form
     private readonly Button _start = new();
     private readonly Button _copy = new();
     private readonly CheckBox _startWithWindows = new();
+    private readonly CheckBox _allowRememberedDevices = new();
     private readonly NotifyIcon _tray = new();
     private readonly ToolStripMenuItem _trayStatus = new("Agent starting…");
     private readonly ToolStripMenuItem _trayToggle = new("Pause agent");
     private readonly SemaphoreSlim _activeSession = new(1, 1);
     private readonly ConcurrentDictionary<string, byte> _approvedBluetoothPeers = new(StringComparer.OrdinalIgnoreCase);
+    private readonly TrustSettings _trustSettings = TrustSettingsStore.Load();
     private CancellationTokenSource? _lifetime;
     private BluetoothListener? _listener;
     private TcpListener? _tcpListener;
+    private UdpClient? _discoverySender;
     private string _networkCode = "";
     private int _failedNetworkAttempts;
     private DateTime _networkLockoutUntil = DateTime.MinValue;
     private bool _allowClose;
     private bool _updatingStartupToggle;
 
-    public MainForm(bool startInBackground)
+    public MainForm()
     {
-        _startInBackground = startInBackground;
         Text = "PocketDesk — Laptop host";
-        MinimumSize = new Size(700, 560);
-        Size = new Size(780, 640);
-        StartPosition = FormStartPosition.CenterScreen;
+        MinimumSize = new Size(700, 540);
+        Size = new Size(780, 580);
+        StartPosition = FormStartPosition.Manual;
+        var workingArea = Screen.PrimaryScreen?.WorkingArea ?? SystemInformation.WorkingArea;
+        Location = new Point(workingArea.Left + Math.Max(12, (workingArea.Width - Width) / 2), workingArea.Top + 12);
+        FormBorderStyle = FormBorderStyle.SizableToolWindow;
+        MaximizeBox = false;
+        TopMost = true;
         BackColor = Color.FromArgb(12, 11, 17);
         ForeColor = Color.FromArgb(246, 244, 250);
         Font = new Font("Segoe UI", 10F);
@@ -59,14 +68,14 @@ public sealed class MainForm : Form
             RowCount = 8,
             BackColor = BackColor,
         };
-        page.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
-        page.RowStyles.Add(new RowStyle(SizeType.Absolute, 54));
-        page.RowStyles.Add(new RowStyle(SizeType.Absolute, 82));
-        page.RowStyles.Add(new RowStyle(SizeType.Absolute, 154));
+        page.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
+        page.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
+        page.RowStyles.Add(new RowStyle(SizeType.Absolute, 78));
+        page.RowStyles.Add(new RowStyle(SizeType.Absolute, 140));
         page.RowStyles.Add(new RowStyle(SizeType.Absolute, 74));
-        page.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
+        page.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
         page.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        page.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
+        page.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
         Controls.Add(page);
 
         var brand = new Label
@@ -177,16 +186,18 @@ public sealed class MainForm : Form
         var startupLayout = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
-            ColumnCount = 1,
+            ColumnCount = 2,
             RowCount = 2,
             BackColor = startupCard.BackColor,
         };
-        startupLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 60));
-        startupLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 40));
+        startupLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        startupLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        startupLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
+        startupLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
         startupCard.Controls.Add(startupLayout);
-        _startWithWindows.Text = "Start PocketDesk with Windows";
+        _startWithWindows.Text = "Start with Windows";
         _startWithWindows.ForeColor = ForeColor;
-        _startWithWindows.Font = new Font("Segoe UI Semibold", 10F);
+        _startWithWindows.Font = new Font("Segoe UI Semibold", 9F);
         _startWithWindows.Dock = DockStyle.Fill;
         _startWithWindows.Checked = IsStartupEnabled();
         _startWithWindows.CheckedChanged += (_, _) =>
@@ -194,14 +205,36 @@ public sealed class MainForm : Form
             if (!_updatingStartupToggle) SetStartupEnabled(_startWithWindows.Checked);
         };
         startupLayout.Controls.Add(_startWithWindows, 0, 0);
-        var trayHelp = new Label
+        var startupHint = new Label
         {
-            Text = "Off by default · Closing or minimizing hides the host in the system tray.",
+            Text = "Off by default · opens the floating panel",
             ForeColor = Color.FromArgb(165, 161, 174),
+            Font = new Font("Segoe UI", 8.5F),
             Dock = DockStyle.Fill,
             TextAlign = ContentAlignment.MiddleLeft,
         };
-        startupLayout.Controls.Add(trayHelp, 0, 1);
+        startupLayout.Controls.Add(startupHint, 0, 1);
+        _allowRememberedDevices.Text = "Allow saved phones without code";
+        _allowRememberedDevices.ForeColor = ForeColor;
+        _allowRememberedDevices.Font = new Font("Segoe UI Semibold", 9F);
+        _allowRememberedDevices.Dock = DockStyle.Fill;
+        _allowRememberedDevices.Checked = _trustSettings.AllowRememberedDevices;
+        _allowRememberedDevices.CheckedChanged += (_, _) =>
+        {
+            _trustSettings.AllowRememberedDevices = _allowRememberedDevices.Checked;
+            if (!_allowRememberedDevices.Checked) _approvedBluetoothPeers.Clear();
+            SaveTrustSettings();
+        };
+        startupLayout.Controls.Add(_allowRememberedDevices, 1, 0);
+        var trustHint = new Label
+        {
+            Text = "Only phones approved on this laptop",
+            ForeColor = Color.FromArgb(165, 161, 174),
+            Font = new Font("Segoe UI", 8.5F),
+            Dock = DockStyle.Fill,
+            TextAlign = ContentAlignment.MiddleLeft,
+        };
+        startupLayout.Controls.Add(trustHint, 1, 1);
 
         var promptLabel = new Label
         {
@@ -250,8 +283,8 @@ public sealed class MainForm : Form
         InitializeTray();
         Shown += (_, _) =>
         {
+            SaveTrustSettings();
             _ = StartAgentAsync();
-            if (_startInBackground) HideToTray();
         };
         Resize += (_, _) =>
         {
@@ -314,6 +347,19 @@ public sealed class MainForm : Form
             var token = _lifetime.Token;
             if (_listener is not null) _ = Task.Run(() => AcceptBluetoothLoop(token), token);
             if (_tcpListener is not null) _ = AcceptNetworkLoop(token);
+            if (_tcpListener is not null)
+            {
+                try
+                {
+                    _discoverySender = new UdpClient { EnableBroadcast = true };
+                    _ = BroadcastDiscoveryLoop(_discoverySender, token);
+                }
+                catch (Exception ex)
+                {
+                    startupWarnings.Add("Laptop discovery unavailable: " + ex.Message);
+                    _peer.Text = string.Join(" · ", startupWarnings);
+                }
+            }
             UpdateTrayStatus();
             return Task.CompletedTask;
         }
@@ -353,6 +399,29 @@ public sealed class MainForm : Form
         return wifiText + "\r\n" + internetText;
     }
 
+    private async Task BroadcastDiscoveryLoop(UdpClient sender, CancellationToken token)
+    {
+        var payload = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            type = "pocketdeskHost",
+            hostId = _trustSettings.HostId,
+            name = Environment.MachineName,
+            port = NetworkPort
+        });
+        var endpoint = new IPEndPoint(IPAddress.Broadcast, DiscoveryPort);
+        try
+        {
+            while (!token.IsCancellationRequested)
+            {
+                await sender.SendAsync(payload, payload.Length, endpoint);
+                await Task.Delay(TimeSpan.FromSeconds(2), token);
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (ObjectDisposedException) { }
+        catch (SocketException) { }
+    }
+
     private async Task AcceptBluetoothLoop(CancellationToken token)
     {
         try
@@ -362,17 +431,25 @@ public sealed class MainForm : Form
                 var activeListener = _listener;
                 if (activeListener is null) break;
                 using var client = await Task.Run(() => activeListener.AcceptBluetoothClient(), token);
-                var peerKey = client.Client.RemoteEndPoint?.ToString() ?? "Unknown Bluetooth device";
+                var peerKey = client.Client.RemoteEndPoint?.ToString() ?? "";
+                var hasStablePeerId = !string.IsNullOrWhiteSpace(peerKey);
+                if (!hasStablePeerId) peerKey = "Unknown Bluetooth device";
                 var peerName = client.RemoteMachineName;
                 var peerLabel = string.IsNullOrWhiteSpace(peerName) ? peerKey : $"{peerName} · {peerKey}";
                 if (!_approvedBluetoothPeers.ContainsKey(peerKey))
                 {
-                    var approved = await RequestDeviceApprovalAsync("Bluetooth", peerLabel, token);
-                    if (!approved)
+                    var remembered = hasStablePeerId && _trustSettings.AllowRememberedDevices
+                        && FindRememberedDevice("Bluetooth", peerKey) is not null;
+                    var choice = remembered
+                        ? DeviceApprovalChoice.Remember
+                        : await RequestDeviceApprovalAsync("Bluetooth", peerLabel, token);
+                    if (choice == DeviceApprovalChoice.Denied)
                     {
                         SetUi(() => _status.Text = "Bluetooth connection declined");
                         continue;
                     }
+                    if (choice == DeviceApprovalChoice.Remember && hasStablePeerId)
+                        RememberDevice("Bluetooth", peerKey, peerLabel, "");
                     _approvedBluetoothPeers.TryAdd(peerKey, 0);
                 }
                 await HandleClientAsync(client.GetStream(), token, requiresCode: false,
@@ -440,37 +517,99 @@ public sealed class MainForm : Form
                 using var authTimeout = CancellationTokenSource.CreateLinkedTokenSource(linked.Token);
                 authTimeout.CancelAfter(TimeSpan.FromSeconds(8));
                 using var authMessage = await ReadMessageAsync(stream, authTimeout.Token);
+                var isAuthMessage = authMessage.RootElement.TryGetProperty("type", out var initialAuthType)
+                    && initialAuthType.GetString() == "auth";
                 var supplied = authMessage.RootElement.TryGetProperty("code", out var codeElement) ? codeElement.GetString() ?? "" : "";
-                var validFormat = authMessage.RootElement.TryGetProperty("type", out var authType)
-                        && authType.GetString() == "auth"
-                        && supplied.Length == 6;
-                var lockedOut = DateTime.UtcNow < _networkLockoutUntil;
-                var validCode = validFormat && !lockedOut && CryptographicOperations.FixedTimeEquals(
-                    System.Text.Encoding.ASCII.GetBytes(supplied),
-                    System.Text.Encoding.ASCII.GetBytes(_networkCode));
-                var codeAccepted = validFormat && validCode;
-                if (!codeAccepted && !lockedOut)
+                var deviceId = authMessage.RootElement.TryGetProperty("deviceId", out var deviceIdElement)
+                    ? NormalizeDeviceId(deviceIdElement.GetString()) : "";
+                var deviceName = authMessage.RootElement.TryGetProperty("deviceName", out var deviceNameElement)
+                    ? deviceNameElement.GetString() ?? "" : "";
+                var deviceToken = authMessage.RootElement.TryGetProperty("deviceToken", out var deviceTokenElement)
+                    ? deviceTokenElement.GetString() ?? "" : "";
+                if (!isAuthMessage)
                 {
-                    _failedNetworkAttempts++;
-                    if (_failedNetworkAttempts >= 5)
+                    await SendMessageAsync(stream, writeLock, new
                     {
-                        _networkLockoutUntil = DateTime.UtcNow.AddMinutes(1);
-                        _failedNetworkAttempts = 0;
-                    }
+                        type = "auth", ok = false, reason = "accessCode", name = "",
+                        hostId = _trustSettings.HostId, deviceToken = ""
+                    }, linked.Token);
+                    return;
                 }
-                else if (codeAccepted) _failedNetworkAttempts = 0;
-                var deviceApproved = codeAccepted && peerAddress is not null
-                    && await RequestDeviceApprovalAsync("Network", peerLabel, linked.Token);
-                var valid = codeAccepted && deviceApproved;
-                var reason = codeAccepted ? "approvalDenied" : "accessCode";
-                await SendMessageAsync(stream, writeLock, new
+                if (!string.IsNullOrWhiteSpace(deviceToken))
                 {
-                    type = "auth",
-                    ok = valid,
-                    reason = valid ? "" : reason,
-                    name = valid ? Environment.MachineName : ""
-                }, linked.Token);
-                if (!valid) return;
+                    var remembered = _trustSettings.AllowRememberedDevices
+                        ? FindRememberedDevice("Network", deviceId) : null;
+                    var tokenAccepted = remembered is not null
+                        && TrustSettingsStore.TokenMatches(deviceToken, remembered.TokenHash);
+                    if (!tokenAccepted)
+                    {
+                        var reason = _trustSettings.AllowRememberedDevices ? "savedDeviceInvalid" : "savedDeviceDisabled";
+                        await SendMessageAsync(stream, writeLock, new
+                        {
+                            type = "auth",
+                            ok = false,
+                            reason,
+                            name = "",
+                            hostId = _trustSettings.HostId,
+                            deviceToken = ""
+                        }, linked.Token);
+                        return;
+                    }
+                    await SendMessageAsync(stream, writeLock, new
+                    {
+                        type = "auth",
+                        ok = true,
+                        reason = "",
+                        name = Environment.MachineName,
+                        hostId = _trustSettings.HostId,
+                        deviceToken
+                    }, linked.Token);
+                }
+                else
+                {
+                    var validFormat = authMessage.RootElement.TryGetProperty("type", out var authType)
+                            && authType.GetString() == "auth"
+                            && supplied.Length == 6
+                            && supplied.All(char.IsAsciiDigit);
+                    var lockedOut = DateTime.UtcNow < _networkLockoutUntil;
+                    var validCode = validFormat && !lockedOut && CryptographicOperations.FixedTimeEquals(
+                        System.Text.Encoding.ASCII.GetBytes(supplied),
+                        System.Text.Encoding.ASCII.GetBytes(_networkCode));
+                    var codeAccepted = validFormat && validCode;
+                    if (!codeAccepted && !lockedOut)
+                    {
+                        _failedNetworkAttempts++;
+                        if (_failedNetworkAttempts >= 5)
+                        {
+                            _networkLockoutUntil = DateTime.UtcNow.AddMinutes(1);
+                            _failedNetworkAttempts = 0;
+                        }
+                    }
+                    else if (codeAccepted) _failedNetworkAttempts = 0;
+
+                    var friendlyPeer = string.IsNullOrWhiteSpace(deviceName) ? peerLabel : $"{deviceName} · {peerLabel}";
+                    var choice = codeAccepted && peerAddress is not null
+                        ? await RequestDeviceApprovalAsync("Network", friendlyPeer, linked.Token)
+                        : DeviceApprovalChoice.Denied;
+                    var valid = codeAccepted && choice != DeviceApprovalChoice.Denied;
+                    var issuedToken = "";
+                    if (valid && choice == DeviceApprovalChoice.Remember && deviceId.Length > 0)
+                    {
+                        issuedToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+                        RememberDevice("Network", deviceId, friendlyPeer, issuedToken);
+                    }
+                    var reason = codeAccepted ? "approvalDenied" : "accessCode";
+                    await SendMessageAsync(stream, writeLock, new
+                    {
+                        type = "auth",
+                        ok = valid,
+                        reason = valid ? "" : reason,
+                        name = valid ? Environment.MachineName : "",
+                        hostId = _trustSettings.HostId,
+                        deviceToken = issuedToken
+                    }, linked.Token);
+                    if (!valid) return;
+                }
             }
             else
             {
@@ -573,15 +712,15 @@ public sealed class MainForm : Form
         }
     }
 
-    private async Task<bool> RequestDeviceApprovalAsync(string transport, string peerLabel, CancellationToken token)
+    private async Task<DeviceApprovalChoice> RequestDeviceApprovalAsync(string transport, string peerLabel, CancellationToken token)
     {
-        var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var registration = token.Register(() => completion.TrySetResult(false));
+        var completion = new TaskCompletionSource<DeviceApprovalChoice>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var registration = token.Register(() => completion.TrySetResult(DeviceApprovalChoice.Denied));
         SetUi(() =>
         {
             if (IsDisposed || token.IsCancellationRequested)
             {
-                completion.TrySetResult(false);
+                completion.TrySetResult(DeviceApprovalChoice.Denied);
                 return;
             }
 
@@ -590,15 +729,59 @@ public sealed class MainForm : Form
             _peer.Text = peerLabel;
             var choice = MessageBox.Show(
                 this,
-                $"A phone is requesting access over {transport}.\r\n\r\n{peerLabel}\r\n\r\nAllow this device to control the laptop?",
+                $"A phone is requesting access over {transport}.\r\n\r\n{peerLabel}\r\n\r\nYes allows and remembers this phone. No allows it for this session only. Cancel denies access.",
                 "Approve new device",
-                MessageBoxButtons.YesNo,
+                MessageBoxButtons.YesNoCancel,
                 MessageBoxIcon.Warning,
-                MessageBoxDefaultButton.Button2);
-            completion.TrySetResult(choice == DialogResult.Yes);
-            if (choice != DialogResult.Yes) _status.Text = $"New {transport} device declined";
+                MessageBoxDefaultButton.Button3);
+            var approval = choice switch
+            {
+                DialogResult.Yes => DeviceApprovalChoice.Remember,
+                DialogResult.No => DeviceApprovalChoice.Once,
+                _ => DeviceApprovalChoice.Denied
+            };
+            completion.TrySetResult(approval);
+            if (approval == DeviceApprovalChoice.Denied) _status.Text = $"New {transport} device declined";
         });
         return await completion.Task;
+    }
+
+    private static string NormalizeDeviceId(string? deviceId)
+        => Guid.TryParse(deviceId, out var id) ? id.ToString("N") : "";
+
+    private RememberedDevice? FindRememberedDevice(string transport, string deviceId)
+        => _trustSettings.Devices.FirstOrDefault(device =>
+            string.Equals(device.Transport, transport, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(device.Id, deviceId, StringComparison.OrdinalIgnoreCase));
+
+    private void RememberDevice(string transport, string deviceId, string name, string token)
+    {
+        if (string.IsNullOrWhiteSpace(deviceId)) return;
+        var normalizedId = string.Equals(transport, "Network", StringComparison.OrdinalIgnoreCase)
+            ? NormalizeDeviceId(deviceId) : deviceId;
+        if (string.IsNullOrWhiteSpace(normalizedId)) return;
+        _trustSettings.Devices.RemoveAll(device =>
+            string.Equals(device.Transport, transport, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(device.Id, normalizedId, StringComparison.OrdinalIgnoreCase));
+        _trustSettings.Devices.Add(new RememberedDevice
+        {
+            Id = normalizedId,
+            Name = name,
+            Transport = transport,
+            TokenHash = string.IsNullOrWhiteSpace(token) ? "" : TrustSettingsStore.HashToken(token)
+        });
+        _trustSettings.AllowRememberedDevices = true;
+        SetUi(() => _allowRememberedDevices.Checked = true);
+        SaveTrustSettings();
+    }
+
+    private void SaveTrustSettings()
+    {
+        try { TrustSettingsStore.Save(_trustSettings); }
+        catch (Exception ex)
+        {
+            SetUi(() => _status.Text = "Could not save trusted-device settings: " + ex.Message);
+        }
     }
 
     private Panel CreateCard() => new()
@@ -628,8 +811,7 @@ public sealed class MainForm : Form
         try
         {
             using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run");
-            return key?.GetValue(StartupValueName) is string value
-                && value.Contains("--background", StringComparison.OrdinalIgnoreCase);
+            return key?.GetValue(StartupValueName) is string value && !string.IsNullOrWhiteSpace(value);
         }
         catch { return false; }
     }
@@ -644,7 +826,7 @@ public sealed class MainForm : Form
                 var executable = Environment.ProcessPath
                     ?? Process.GetCurrentProcess().MainModule?.FileName
                     ?? throw new InvalidOperationException("Could not find the PocketDesk executable path.");
-                key.SetValue(StartupValueName, $"\"{executable}\" --background", RegistryValueKind.String);
+                key.SetValue(StartupValueName, $"\"{executable}\" --floating", RegistryValueKind.String);
             }
             else key.DeleteValue(StartupValueName, throwOnMissingValue: false);
             _startWithWindows.ForeColor = Color.FromArgb(246, 244, 250);
@@ -886,8 +1068,10 @@ public sealed class MainForm : Form
         _lifetime = null;
         try { _listener?.Stop(); } catch { }
         try { _tcpListener?.Stop(); } catch { }
+        try { _discoverySender?.Dispose(); } catch { }
         _listener = null;
         _tcpListener = null;
+        _discoverySender = null;
         _approvedBluetoothPeers.Clear();
         UpdateTrayStatus();
         if (!IsDisposed)

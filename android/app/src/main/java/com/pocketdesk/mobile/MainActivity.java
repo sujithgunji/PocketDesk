@@ -46,7 +46,10 @@ import org.json.JSONObject;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
 import java.net.InetSocketAddress;
+import java.net.SocketTimeoutException;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -63,9 +66,16 @@ public class MainActivity extends Activity {
     private static final UUID SERVICE_UUID = UUID.fromString("7c7e0001-5a8c-4d42-9a0c-0f8f7c7e0001");
     private static final int MAX_PACKET_SIZE = 4 * 1024 * 1024;
     private static final int NETWORK_PORT = 47831;
+    private static final int NETWORK_DISCOVERY_PORT = 47832;
 
     private static final String PREFS_NAME = "pocketdesk_preferences";
     private static final String PREF_LIGHT_THEME = "light_theme";
+    private static final String PREF_DEVICE_ID = "network_device_id";
+    private static final String PREF_REMEMBERED_HOST_ID = "remembered_host_id";
+    private static final String PREF_REMEMBERED_HOST_NAME = "remembered_host_name";
+    private static final String PREF_REMEMBERED_HOST_ADDRESS = "remembered_host_address";
+    private static final String PREF_REMEMBERED_HOST_MODE = "remembered_host_mode";
+    private static final String PREF_REMEMBERED_DEVICE_TOKEN = "remembered_device_token";
     private int bg;
     private int panel;
     private int panelSoft;
@@ -139,6 +149,7 @@ public class MainActivity extends Activity {
         lightTheme = getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getBoolean(PREF_LIGHT_THEME, false);
         setTheme(lightTheme ? R.style.AppThemeLight : R.style.AppThemeDark);
         super.onCreate(savedInstanceState);
+        getOrCreateDeviceId();
         applyThemePalette();
         bluetoothAdapter = BluetoothAdapter.getDefaultAdapter();
         showConnectPage("Ready to connect");
@@ -300,6 +311,17 @@ public class MainActivity extends Activity {
             statusView.setPadding(dp(12), dp(11), dp(12), dp(11));
             statusView.setBackground(surface(panelSoft, 12));
             page.addView(statusView, matchWrap());
+        }
+        android.content.SharedPreferences preferences = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        String rememberedToken = preferences.getString(PREF_REMEMBERED_DEVICE_TOKEN, "");
+        String rememberedAddress = preferences.getString(PREF_REMEMBERED_HOST_ADDRESS, "");
+        String rememberedName = preferences.getString(PREF_REMEMBERED_HOST_NAME, "My laptop");
+        String rememberedMode = preferences.getString(PREF_REMEMBERED_HOST_MODE, "Wi-Fi");
+        if (!rememberedToken.isEmpty() && !rememberedAddress.isEmpty()) {
+            page.addView(space(15));
+            addConnectionChoice("Reconnect to " + rememberedName,
+                    "Previously approved · " + rememberedMode + " · no code needed",
+                    R.drawable.ic_monitor, this::reconnectRememberedHost);
         }
         page.addView(space(23));
         page.addView(sectionLabel("CONNECTION"));
@@ -513,13 +535,34 @@ public class MainActivity extends Activity {
     }
 
     private void connectToNetwork(String address, String code, String mode) {
+        connectToNetwork(address, code, mode, "", "");
+    }
+
+    private void reconnectRememberedHost() {
+        android.content.SharedPreferences preferences = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        String address = preferences.getString(PREF_REMEMBERED_HOST_ADDRESS, "");
+        String mode = preferences.getString(PREF_REMEMBERED_HOST_MODE, "Wi-Fi");
+        String hostId = preferences.getString(PREF_REMEMBERED_HOST_ID, "");
+        String token = preferences.getString(PREF_REMEMBERED_DEVICE_TOKEN, "");
+        if (address.isEmpty() || token.isEmpty()) {
+            showConnectPage("Connect with the laptop code once to enable quick reconnect.");
+            return;
+        }
+        connectToNetwork(address, "", mode, token, hostId);
+    }
+
+    private void connectToNetwork(String address, String code, String mode, String rememberedToken, String rememberedHostId) {
         connectionMode = mode;
         laptopName = address;
-        showConnectPage("Connecting over " + mode + " to " + address + "…");
+        networkAddressDraft = address;
+        networkCodeDraft = code;
+        showConnectPage((rememberedToken.isEmpty() ? "Connecting over " + mode + " to " + address : "Reconnecting to your saved laptop") + "…");
         Thread worker = new Thread(() -> {
             try {
+                String connectAddress = rememberedToken.isEmpty()
+                        ? address : discoverRememberedHost(rememberedHostId, address);
                 Socket newSocket = new Socket();
-                newSocket.connect(new InetSocketAddress(address, NETWORK_PORT), 10000);
+                newSocket.connect(new InetSocketAddress(connectAddress, NETWORK_PORT), 10000);
                 newSocket.setTcpNoDelay(true);
                 tcpSocket = newSocket;
                 input = new DataInputStream(newSocket.getInputStream());
@@ -527,16 +570,37 @@ public class MainActivity extends Activity {
 
                 JSONObject auth = new JSONObject();
                 auth.put("type", "auth");
-                auth.put("code", code);
+                auth.put("deviceId", getOrCreateDeviceId());
+                auth.put("deviceName", Build.MANUFACTURER + " " + Build.MODEL);
+                if (rememberedToken.isEmpty()) auth.put("code", code);
+                else {
+                    auth.put("deviceToken", rememberedToken);
+                    auth.put("hostId", rememberedHostId);
+                }
                 writePacket(auth);
                 JSONObject reply = readPacket();
                 if (!reply.optBoolean("ok", false)) {
                     String reason = reply.optString("reason", "accessCode");
                     throw new SecurityException("approvalDenied".equals(reason)
                             ? "The laptop did not approve this phone."
+                            : "savedDeviceDisabled".equals(reason)
+                            ? "Saved-phone access is turned off on the laptop. Enter the laptop code to reconnect."
+                            : "savedDeviceInvalid".equals(reason)
+                            ? "This saved approval is no longer valid. Enter the laptop code to approve this phone again."
                             : "Access code was not accepted");
                 }
                 laptopName = reply.optString("name", address);
+                String returnedHostId = reply.optString("hostId", "");
+                String returnedToken = reply.optString("deviceToken", "");
+                if (!returnedHostId.isEmpty() && !returnedToken.isEmpty()) {
+                    getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
+                            .putString(PREF_REMEMBERED_HOST_ID, returnedHostId)
+                            .putString(PREF_REMEMBERED_HOST_NAME, laptopName)
+                            .putString(PREF_REMEMBERED_HOST_ADDRESS, connectAddress)
+                            .putString(PREF_REMEMBERED_HOST_MODE, mode)
+                            .putString(PREF_REMEMBERED_DEVICE_TOKEN, returnedToken)
+                            .apply();
+                }
                 connected = true;
                 runOnUiThread(() -> showRemotePage());
                 send("requestScreen");
@@ -550,6 +614,40 @@ public class MainActivity extends Activity {
             }
         }, "pocketdesk-" + mode.toLowerCase(java.util.Locale.ROOT));
         worker.start();
+    }
+
+    private String getOrCreateDeviceId() {
+        android.content.SharedPreferences preferences = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        String deviceId = preferences.getString(PREF_DEVICE_ID, "");
+        if (deviceId.isEmpty()) {
+            deviceId = UUID.randomUUID().toString();
+            preferences.edit().putString(PREF_DEVICE_ID, deviceId).apply();
+        }
+        return deviceId;
+    }
+
+    private String discoverRememberedHost(String expectedHostId, String fallbackAddress) {
+        if (expectedHostId == null || expectedHostId.isEmpty()) return fallbackAddress;
+        try (DatagramSocket discovery = new DatagramSocket(null)) {
+            discovery.setReuseAddress(true);
+            discovery.bind(new InetSocketAddress(NETWORK_DISCOVERY_PORT));
+            discovery.setSoTimeout(250);
+            long deadline = System.currentTimeMillis() + 2600;
+            byte[] buffer = new byte[1024];
+            while (System.currentTimeMillis() < deadline) {
+                try {
+                    DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
+                    discovery.receive(packet);
+                    JSONObject message = new JSONObject(new String(packet.getData(), packet.getOffset(), packet.getLength(), StandardCharsets.UTF_8));
+                    if ("pocketdeskHost".equals(message.optString("type"))
+                            && expectedHostId.equalsIgnoreCase(message.optString("hostId", ""))) {
+                        return packet.getAddress().getHostAddress();
+                    }
+                } catch (SocketTimeoutException ignored) { }
+                catch (Exception ignored) { }
+            }
+        } catch (Exception ignored) { }
+        return fallbackAddress;
     }
 
     private JSONObject readPacket() throws Exception {
